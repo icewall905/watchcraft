@@ -3,6 +3,7 @@ import json
 import re
 import time
 import sqlite3
+from email.utils import formatdate
 import tempfile
 os.environ.setdefault('BT_DATA_DIR', tempfile.mkdtemp(prefix='wc-tests-'))
 import pytest
@@ -14,10 +15,18 @@ from bt.db import engine, init_db, session
 from bt.hub import ai, engine as hub, migrate, providers
 from bt.main import app
 
-RSS = b'''<rss><channel><title>Example</title>
-<item><title>Release of Widget 2.0</title><link>https://example.org/release?utm_source=x#one</link><description>&lt;p&gt;Widget ships local inference&lt;/p&gt;</description><pubDate>Tue, 27 Oct 2026 10:00:00 GMT</pubDate></item>
+# Relative publish date: a fixed one ages out of the 30-day News window.
+RSS = ('''<rss><channel><title>Example</title>
+<item><title>Release of Widget 2.0</title><link>https://example.org/release?utm_source=x#one</link><description>&lt;p&gt;Widget ships local inference&lt;/p&gt;</description><pubDate>{published}</pubDate></item>
 <item><title>Cooking with gas</title><link>https://example.org/cooking</link></item>
-</channel></rss>'''
+</channel></rss>''').format(published=formatdate(time.time() - 2 * 86400, usegmt=True)).encode()
+
+
+def recent(feed: bytes) -> bytes:
+    """Shift fixed `Fri, 30 Oct 2026 HH:00:00 GMT` dates to two days ago, keeping their order."""
+    base = time.time() - 2 * 86400
+    return re.sub(rb'Fri, 30 Oct 2026 (\d\d):00:00 GMT',
+                  lambda m: formatdate(base + (int(m[1]) - 12) * 3600, usegmt=True).encode(), feed)
 
 
 def reset():
@@ -67,7 +76,7 @@ def test_news_groups_two_shared_terms_without_one_word_false_positive(client, mo
     <item><title>Apple unveils faster laptops</title><link>https://example.org/apple-a</link><pubDate>Fri, 30 Oct 2026 10:00:00 GMT</pubDate></item>
     <item><title>Apple reports stronger profits</title><link>https://example.org/apple-b</link><pubDate>Fri, 30 Oct 2026 09:00:00 GMT</pubDate></item>
     </channel></rss>'''
-    monkeypatch.setattr(curation, 'fetch', lambda url, **k: feed)
+    monkeypatch.setattr(curation, 'fetch', lambda url, **k: recent(feed))
     curator = make_curator(client, [{'provider': 'rss', 'url': 'https://example.org/stories'}])
     hub.run(curator['id'], 'manual')
     groups = client.get('/api/hub/news?days=30').json()['groups']
@@ -82,7 +91,7 @@ def test_bulk_state_marks_every_source_of_one_story(client, monkeypatch):
     <item><title>New Mars mission discovers ice</title><link>https://example.org/mars-b</link><pubDate>Fri, 30 Oct 2026 11:00:00 GMT</pubDate></item>
     <item><title>Apple unveils faster laptops</title><link>https://example.org/apple-a</link><pubDate>Fri, 30 Oct 2026 10:00:00 GMT</pubDate></item>
     </channel></rss>'''
-    monkeypatch.setattr(curation, 'fetch', lambda url, **k: feed)
+    monkeypatch.setattr(curation, 'fetch', lambda url, **k: recent(feed))
     curator = make_curator(client, [{'provider': 'rss', 'url': 'https://example.org/stories'}])
     hub.run(curator['id'], 'manual')
     mars = next(g for g in client.get('/api/hub/news?days=30').json()['groups'] if len(g['items']) == 2)
@@ -497,7 +506,7 @@ def test_search_videos_cover_the_household_and_skip_blocked_channels(client):
 
 
 def test_discover_since_uses_discovery_time(client, monkeypatch):
-    monkeypatch.setattr(curation, 'fetch', lambda url, **k: RSS)  # published 2026-10-27
+    monkeypatch.setattr(curation, 'fetch', lambda url, **k: RSS)  # published two days before discovery
     c = make_curator(client, [{'provider': 'rss', 'url': 'https://example.org/feed'}])
     hub.run(c['id'])
     import time as t
