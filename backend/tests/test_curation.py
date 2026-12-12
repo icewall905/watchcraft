@@ -3,6 +3,7 @@ import json
 import re
 import time
 import sqlite3
+from email.utils import formatdate
 import tempfile
 os.environ.setdefault('BT_DATA_DIR', tempfile.mkdtemp(prefix='wc-tests-'))
 import pytest
@@ -14,10 +15,18 @@ from bt.db import engine, init_db, session
 from bt.hub import ai, engine as hub, migrate, providers
 from bt.main import app
 
-RSS = b'''<rss><channel><title>Example</title>
-<item><title>Release of Widget 2.0</title><link>https://example.org/release?utm_source=x#one</link><description>&lt;p&gt;Widget ships local inference&lt;/p&gt;</description><pubDate>Tue, 27 Oct 2026 10:00:00 GMT</pubDate></item>
+# Relative publish date: a fixed one ages out of the 30-day News window.
+RSS = ('''<rss><channel><title>Example</title>
+<item><title>Release of Widget 2.0</title><link>https://example.org/release?utm_source=x#one</link><description>&lt;p&gt;Widget ships local inference&lt;/p&gt;</description><pubDate>{published}</pubDate></item>
 <item><title>Cooking with gas</title><link>https://example.org/cooking</link></item>
-</channel></rss>'''
+</channel></rss>''').format(published=formatdate(time.time() - 2 * 86400, usegmt=True)).encode()
+
+
+def recent(feed: bytes) -> bytes:
+    """Shift fixed `Fri, 30 Oct 2026 HH:00:00 GMT` dates to two days ago, keeping their order."""
+    base = time.time() - 2 * 86400
+    return re.sub(rb'Fri, 30 Oct 2026 (\d\d):00:00 GMT',
+                  lambda m: formatdate(base + (int(m[1]) - 12) * 3600, usegmt=True).encode(), feed)
 
 
 def reset():
@@ -67,13 +76,34 @@ def test_news_groups_two_shared_terms_without_one_word_false_positive(client, mo
     <item><title>Apple unveils faster laptops</title><link>https://example.org/apple-a</link><pubDate>Fri, 30 Oct 2026 10:00:00 GMT</pubDate></item>
     <item><title>Apple reports stronger profits</title><link>https://example.org/apple-b</link><pubDate>Fri, 30 Oct 2026 09:00:00 GMT</pubDate></item>
     </channel></rss>'''
-    monkeypatch.setattr(curation, 'fetch', lambda url, **k: feed)
+    monkeypatch.setattr(curation, 'fetch', lambda url, **k: recent(feed))
     curator = make_curator(client, [{'provider': 'rss', 'url': 'https://example.org/stories'}])
     hub.run(curator['id'], 'manual')
     groups = client.get('/api/hub/news?days=30').json()['groups']
     assert sorted(len(g['items']) for g in groups) == [1, 1, 2]
     mars = next(g for g in groups if len(g['items']) == 2)
     assert 'Mars mission discovers' in mars['title']
+
+
+def test_bulk_state_marks_every_source_of_one_story(client, monkeypatch):
+    feed = b'''<rss><channel><title>Stories</title>
+    <item><title>Mars mission discovers water ice</title><link>https://example.org/mars-a</link><pubDate>Fri, 30 Oct 2026 12:00:00 GMT</pubDate></item>
+    <item><title>New Mars mission discovers ice</title><link>https://example.org/mars-b</link><pubDate>Fri, 30 Oct 2026 11:00:00 GMT</pubDate></item>
+    <item><title>Apple unveils faster laptops</title><link>https://example.org/apple-a</link><pubDate>Fri, 30 Oct 2026 10:00:00 GMT</pubDate></item>
+    </channel></rss>'''
+    monkeypatch.setattr(curation, 'fetch', lambda url, **k: recent(feed))
+    curator = make_curator(client, [{'provider': 'rss', 'url': 'https://example.org/stories'}])
+    hub.run(curator['id'], 'manual')
+    mars = next(g for g in client.get('/api/hub/news?days=30').json()['groups'] if len(g['items']) == 2)
+    ids = [i['id'] for i in mars['items']]
+    assert client.post('/api/hub/items/state', json={'item_ids': ids, 'read': True}).json() == {'updated': 2}
+    assert all(client.get(f'/api/hub/items/{i}').json()['state']['read_at'] for i in ids)
+    # The whole story leaves the fresh mix; the unrelated one stays.
+    left = client.get('/api/hub/news', params={'mode': 'foryou', 'days': 30, 'visit_at': time.time() + 1}).json()['groups']
+    assert all(i['id'] not in ids for g in left for i in g['items']) and left
+    other = client.post('/api/profiles', json={'name': 'Other'}).json()
+    h = {'X-Profile-Id': str(other['id'])}
+    assert client.post('/api/hub/items/state', headers=h, json={'item_ids': ids, 'dismissed': True}).status_code == 404
 
 
 def test_discovery_save_and_profile_isolation(client, monkeypatch):
@@ -384,6 +414,15 @@ def test_research_report_fallback_and_draft(client, monkeypatch):
     assert 'findings by type' not in rep['report']
 
 
+def test_curator_draft_suggests_only_feeds_with_urls(client):
+    # Providers are offered as tick boxes through provider_keys. A url-less row per provider
+    # gave the review form duplicate list keys, which aborted its whole render.
+    d = client.post('/api/hub/curators/draft', json={'goal': 'Find beginner knitting patterns for scarves'}).json()
+    assert len(d['provider_keys']) > 1
+    urls = [s['url'] for s in d['source_suggestions']]
+    assert all(urls) and len(urls) == len(set(urls))
+
+
 def test_import_url_extracts_recipe(client, monkeypatch):
     html = b'''<html><head><title>x</title><meta property="og:image" content="https://img.example/p.jpg">
     <script type="application/ld+json">{"@type":"Recipe","name":"Pancakes","recipeIngredient":["flour","milk"],"totalTime":"PT20M","recipeYield":"4"}</script>
@@ -467,7 +506,7 @@ def test_search_videos_cover_the_household_and_skip_blocked_channels(client):
 
 
 def test_discover_since_uses_discovery_time(client, monkeypatch):
-    monkeypatch.setattr(curation, 'fetch', lambda url, **k: RSS)  # published 2026-10-27
+    monkeypatch.setattr(curation, 'fetch', lambda url, **k: RSS)  # published two days before discovery
     c = make_curator(client, [{'provider': 'rss', 'url': 'https://example.org/feed'}])
     hub.run(c['id'])
     import time as t
@@ -1633,7 +1672,7 @@ def test_report_preview_shapes(client, monkeypatch):
     child = client.post('/api/profiles', json={'name': 'Kid', 'role': 'child'}, headers={'X-Profile-Id': '1'}).json()
     headers = {'X-Profile-Id': str(child['id'])}
     response = client.get('/api/hub/scout-report/preview', headers=headers)
-    assert response.status_code in (403, 404)
+    assert response.status_code == 200 and response.json()['enabled'] is False  # the child's own (empty) report
 
 
 
