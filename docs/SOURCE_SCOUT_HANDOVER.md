@@ -60,6 +60,13 @@
   kept by `music_offline.wanted_ids` (favourites, mixes, recent plays, For-you/DJ lists) or pinned. The two
   watched copies still on disk are music in mixes (Radiohead — High and Dry, Alyssa Grace — bloodstream) and
   stayed `done`, as designed.
+- Post-deploy leftover check on the media NFS: 4941 `<shard>/<id>.mp4` files against 4941 `done` rows, nothing on
+  disk without a row and no row without a file; no stray `.part`/non-mp4 files, no depth-1 files. The 800
+  candidate-free copies that stayed are music (704 in a mix, 7 favourites, 78 played in the last 30 days, 135 in a
+  For-you/DJ list, 3 pinned) and the 4 watched/rejected copies kept are music in mixes. 201 empty shard directories
+  (left by evictions whose `rmdir` lost an NFS race) were removed; the 6 staging dirs belong to a queued and five
+  error rows, which `reconcile` keeps on purpose. 1889 of the 23447 `video` rows reference nothing at all (~12 MB,
+  metadata only) — left in place, tracked as I-026.
 - No app release from this deploy: the concurrent Android work (`b320b62`, `c39d46d`, `a1860be`, `545067c`) is
   `android/`-only and excluded from the server sync; its release stays V-157. Hand checks stay in V-158.
 
