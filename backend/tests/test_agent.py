@@ -1579,20 +1579,21 @@ def test_future_dated_queries_are_recognised():
 
 def test_discovery_skips_future_dated_seeds_and_tells_the_planner_the_date():
     from bt.agent import planner
+    future = f"best AI homelab December {now().year + 1}"  # relative: a fixed year stops being future
     with session() as s:
         pid = s.exec(select(Profile)).first().id
         cat = Category(profile_id=pid, name="AI news", brief="Coolest AI news",
-                       seed_queries=["fun cooking tricks", "best AI homelab December 2026"], threshold=65)
+                       seed_queries=["fun cooking tricks", future], threshold=65)
         s.add(cat)
         s.commit()
         s.refresh(cat)
     plan = planner.load_plan(cat.id)
     refs = [ref for kind, ref in planner.sources(cat, plan, []) if kind == "query"]
     assert "fun cooking tricks" in refs
-    assert "best AI homelab December 2026" not in refs
+    assert future not in refs
     prompt = prompts.planner_messages(cat, [], [], [], [], [])[-1]["content"]
     assert f"Today is {now():%Y-%m-%d}." in prompt
-    assert "best AI homelab December 2026" not in prompt
+    assert future not in prompt
 
 
 # ------------------------------------------------------------------ source exhaustion (B-050)
