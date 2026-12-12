@@ -102,7 +102,7 @@ public final class MainActivity extends ComponentActivity {
     private byte[] exportBytes;
     private String exportOrigin, pendingDownload, downloadOrigin, downloadCookie, downloadAgent;
     private ConnectivityManager.NetworkCallback networkCallback;
-    private boolean updateBusy;
+    private boolean updateBusy, tvDefaultApplied;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -491,6 +491,7 @@ public final class MainActivity extends ComponentActivity {
             // Older servers work too: remove only the duplicate web navigation, leaving profile/AI controls intact.
             view.evaluateJavascript("(()=>{let s=document.getElementById('wc-android-shell');if(!s){s=document.createElement('style');s.id='wc-android-shell';document.head.append(s)}s.textContent=" + JSONObject.quote(SHELL_CSS) + ";})()", null);
             if (!loadingFailed) clearError(); updateLocation(url);
+            if (!loadingFailed) applyTvDefault(view);
         }
         @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) { denyMicrophone(); updateLocation(url); }
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -625,8 +626,25 @@ public final class MainActivity extends ComponentActivity {
     private void setDeviceMode(String mode) {
         menu.dismiss();
         if (web == null) return;
-        web.evaluateJavascript("localStorage.setItem('wc.deviceMode','" + mode + "');location.reload();", null);
+        // The marker keeps this choice: without it a television would be put back into TV mode on the next start.
+        web.evaluateJavascript("localStorage.setItem('wc.deviceModeChosen','1');localStorage.setItem('wc.deviceMode','" + mode + "');location.reload();", null);
         toast("tv".equals(mode) ? "TV mode on" : "Desktop mode on");
+    }
+    /** A television has no pointer, so it starts in TV mode unless someone chose otherwise from the menu above. */
+    private void applyTvDefault(WebView view) {
+        if (tvDefaultApplied || !isTelevision()) return;
+        tvDefaultApplied = true;
+        view.evaluateJavascript("(()=>{try{"
+                + "if(localStorage.getItem('wc.deviceModeChosen'))return 'kept';"
+                + "if(localStorage.getItem('wc.deviceMode')==='tv')return 'kept';"
+                + "localStorage.setItem('wc.deviceMode','tv');return 'applied';"
+                + "}catch(e){return 'kept';}})()",
+                value -> { if (value != null && value.contains("applied")) view.reload(); });
+    }
+    private boolean isTelevision() {
+        android.app.UiModeManager ui = (android.app.UiModeManager) getSystemService(UI_MODE_SERVICE);
+        return (ui != null && ui.getCurrentModeType() == Configuration.UI_MODE_TYPE_TELEVISION)
+                || getPackageManager().hasSystemFeature(PackageManager.FEATURE_LEANBACK);
     }
 
     private static final String RELEASES_API = "https://api.github.com/repos/icewall905/watchcraft/releases?per_page=30";
