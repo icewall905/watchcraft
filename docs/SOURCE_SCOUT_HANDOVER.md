@@ -31,6 +31,38 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Saved copies whose playlists are gone are freed (`ca4942a`, 2026-12-12)
+
+- Deployed `46803c8..ca4942a` (backend + docs, no `android/`, no schema change): a finished download whose
+  every playlist was deleted is now dropped by the downloader's sweep (`_unwanted` reason "its playlist was
+  deleted"), and `DELETE /api/categories/{id}` frees those copies at once in a background task (the sweep stays
+  the safety net). Pinned "Save offline" copies, wanted music, a copy another list still holds and a copy with a
+  file request in the last ten minutes are kept; queued rows stay `drop_dead_queue`'s so re-adding a video to a
+  new list can queue it again. A sweep that drops more than ten copies emits one summary event instead of an
+  "🗑️ Evicted" line per file. `688295b` is the fix; `ca4942a` only rewrites the summary's counts as "N with no
+  playlist left", because the first sweep had already logged "908 its playlist was deleted".
+- Backup `/root/compose/watchcraft-backups/20261212-cachecleanup-688295b`: previous source of the 6 changed files
+  (`previous-source.tgz`, `files.txt`, `existing.txt`, empty `new-files.txt`), config hashes (`.env` and the four
+  compose files plus the image pin), `release.override.yaml`, `rollback.override.yaml`, `rollback.sh`
+  (→ `watchcraft:release-46803c8`) and the old `DEPLOYED_COMMIT`. DB snapshot `bt-online.sqlite3` (6.85 GB,
+  `VACUUM INTO`, 40 s, `quick_check ok`); `.backup` was not retried.
+- Prod files matched `46803c8` by sha256 for all six changed paths before the sync (rsync `--checksum`, no
+  `--delete`) and matched the local tree right after it; the second step synced only
+  `backend/bt/downloader/service.py` and `backend/tests/test_downloader.py`. Both images were built from that
+  tree and import-checked inside the image (`BULK_EVICTS`, `drop_unwanted_many`, `BULK_LABELS`), then rolled with
+  `--no-build --no-deps --wait`. The image pin now points at `release-ca4942a`; the old pin is kept as
+  `/root/compose/watchcraft-image.override.yaml.bak-46803c8`. Zero restarts, local and public `/api/health` 200,
+  no tracebacks in `wc-api` or `wc-downloader`. Running image `sha256:0c78de8cf499…` (recorded in
+  `candidate-image`), `DEPLOYED_COMMIT` is `ca4942a`.
+- Live effect: `done` 5844 copies / 989.0 GB → 4938 / 819.7 GB, one event
+  "🧹 Freed 169.9 GB: 908 saved copies nobody wants any more (908 its playlist was deleted)". The 908 matches
+  the pre-deploy query (~890 copies / 169 GB freeable): of the 1705 candidate-free copies, the rest are music
+  kept by `music_offline.wanted_ids` (favourites, mixes, recent plays, For-you/DJ lists) or pinned. The two
+  watched copies still on disk are music in mixes (Radiohead — High and Dry, Alyssa Grace — bloodstream) and
+  stayed `done`, as designed.
+- No app release from this deploy: the concurrent Android work (`b320b62`, `c39d46d`, `a1860be`, `545067c`) is
+  `android/`-only and excluded from the server sync; its release stays V-157. Hand checks stay in V-158.
+
 ## Deployment record — Marquee trailers play from a downloaded copy (`46803c8`, 2026-12-12)
 
 - Deployed `c783361..46803c8` (backend + frontend, no `android/`, no schema change): opening a film's page queues
