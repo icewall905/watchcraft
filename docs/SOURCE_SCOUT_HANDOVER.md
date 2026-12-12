@@ -31,6 +31,32 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Marquee trailers play from a downloaded copy (`46803c8`, 2026-12-12)
+
+- Deployed `c783361..46803c8` (backend + frontend, no `android/`, no schema change): opening a film's page queues
+  its YouTube trailer once into `MEDIA_DIR/trailers` (best H.264/AAC mp4 up to 2160, the 12 most recent kept) and
+  **Play Trailer** plays that file in an in-app overlay instead of opening a browser tab. The file route is a
+  signed URL like images/media, so a `<video>` needs no header and no particular profile; child profiles still get
+  no remote trailer. `BT_TRAILERS=0` turns the fetch off. `331ecb2` (test-only curation feeds) and `0bd8025`
+  (the c783361 record) ride along in the range.
+- Backup `/root/compose/watchcraft-backups/20261212-trailers-46803c8`: previous source of the 8 changed files,
+  `files.txt`/`new-files.txt`, config hashes, `release.override.yaml`, `rollback.override.yaml` and `rollback.sh`
+  (→ `watchcraft:release-c783361`). DB snapshot `bt-online.sqlite3` (6.84 GB, `VACUUM INTO`, `quick_check ok`):
+  `sqlite3 .backup` kept restarting against this live 7.3 GB database and had to be abandoned, `VACUUM INTO`
+  finished in 36 s — use it first next time.
+- Prod files matched `c783361` by sha256 for every changed path before the sync (rsync `--checksum`, no `--delete`;
+  note `head` on a piped rsync kills it with SIGPIPE, so log the list instead). App services run
+  `watchcraft:release-46803c8` (`sha256:c22156e469eb…`), zero restarts, local `/api/health` and public
+  `wc.tdgs.org` 200, no tracebacks.
+- Live check: `bt.jellyfin.trailer.ensure('Way9Dexny3w')` inside `wc-api` fetched a 1920×1080 H.264/AAC 2:24
+  trailer (28 MB) in 9 s into `/media/trailers/Wa/`, `ytrequest` row `origin=jellyfin-trailer`; the test file was
+  then removed. Both trailer routes answer 401 without a session.
+- The running stack's config-file label pointed at `…/20261128-cards-c783361/release.override.yaml`, which the
+  2026-11-28 prune deleted, so any later `compose up` from the recorded file list would have failed. The image pin
+  now lives at `/root/compose/watchcraft-image.override.yaml`, outside the pruned backup dir, and the containers
+  were recreated against it. Recorded as B-106 (with the stale wiki recreate command).
+- No app release. Acceptance on TV remote and phone is V-155.
+
 ## Deployment record — Save to playlist on every card; lists keep watched (`c783361`, 2026-11-28)
 
 - Deployed `8bbbd3e..c783361` (backend + frontend, no `android/`, no schema change): every VideoCard carries
