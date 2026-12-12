@@ -31,6 +31,28 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Compressed bundle and immutable caching (`01cad4d`, 2026-12-12)
+
+- Deployed `ca4942a..01cad4d`: only `backend/bt/main.py` and this file changed (7 commits; nothing under
+  `android/` in the sync). `GZipMiddleware(minimum_size=1024)` plus an `AppAssets` subclass so `_app/immutable/*`
+  is served `public, max-age=31536000, immutable` while `_app/version.json` stays `no-cache`. Reason: the
+  Chromecast reparsed ~313 KB of JS/CSS at every launch and revalidated ~60 files each time, because
+  `StaticFiles` sent no `Cache-Control` and nothing compressed the text.
+- Prod `backend/bt/main.py` matched `ca4942a` by sha256 before the sync and matched the local tree after it
+  (rsync `--checksum`, no `--delete`). Image `watchcraft:release-01cad4d` built and import-checked
+  (`import bt.main` → ok); `/root/compose/watchcraft-image.override.yaml` repointed (old kept as
+  `.bak-ca4942a`); the four app services recreated `--no-build --no-deps --wait`, all healthy, zero restarts.
+- Verified live: `/api/health` 200; the shell HTML gzips 5757 → 1445 B; the 14 preloaded JS/CSS files total
+  331,691 → 128,146 B with `content-encoding: gzip`; `_app/immutable/entry/start.*.js` carries
+  `cache-control: public, max-age=31536000, immutable`; `_app/version.json` still `no-cache`.
+- Tests before deploy: backend **1742 passed, 6 skipped, 0 failed** (8m25s).
+- Backup `/root/compose/watchcraft-backups/20261212-perf-gzip-01cad4d` (on `/mnt/nvme_data`): `previous-source.tgz`,
+  `files.txt`, `config.sha256` (`.env`, the four compose files and the pin), `rollback.override.yaml`,
+  `rollback.sh` (→ `watchcraft:release-ca4942a`), `old-DEPLOYED_COMMIT`, and the DB snapshot `bt-online.sqlite3`
+  (6.86 GB, `VACUUM INTO`, 57 s, `quick_check ok`).
+- Not done: no app release (no `android/` change). The 22 `backdrop-filter` uses are still the prime suspect for
+  the Chromecast's D-pad jank and were deliberately left alone in this pass.
+
 ## Deployment record — Saved copies whose playlists are gone are freed (`ca4942a`, 2026-12-12)
 
 - Deployed `46803c8..ca4942a` (backend + docs, no `android/`, no schema change): a finished download whose
