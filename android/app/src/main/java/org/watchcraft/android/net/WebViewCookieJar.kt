@@ -64,6 +64,9 @@ class WebViewCookieJar(
 
     override fun saveFromResponse(url: HttpUrl, cookies: List<Cookie>) {
         if (!url.sameOriginAs(serverUrl)) return
+        // A response with no Set-Cookie must not pay for a flush: CookieManager.flush() blocks on disk
+        // and the same client fetches every thumbnail through this jar.
+        if (cookies.isEmpty()) return
         for (cookie in cookies) store.setCookie(url, cookie.toString())
         store.flush()
     }

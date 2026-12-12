@@ -9,10 +9,10 @@ import android.graphics.RectF;
 import android.graphics.drawable.Drawable;
 
 /** Small vector icon set; no font glyphs or downloaded icon assets. */
-final class LineIcon extends Drawable {
+public final class LineIcon extends Drawable {
     private final String name;
     private final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
-    LineIcon(String name, int color) {
+    public LineIcon(String name, int color) {
         this.name = name; p.setColor(color); p.setStyle(Paint.Style.STROKE);
         p.setStrokeWidth(1.7f); p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeJoin(Paint.Join.ROUND);
     }

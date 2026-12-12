@@ -24,6 +24,7 @@ import org.watchcraft.android.model.ChannelInfo
 import org.watchcraft.android.model.DeviceStart
 import org.watchcraft.android.model.Favorites
 import org.watchcraft.android.model.ForYou
+import org.watchcraft.android.model.HistoryEntry
 import org.watchcraft.android.model.HistoryIn
 import org.watchcraft.android.model.HomeRow
 import org.watchcraft.android.model.HubJson
@@ -194,7 +195,7 @@ interface HubApi {
 
     /** `GET /api/history?limit=`: this profile's watch history, newest first. */
     @GET("api/history")
-    suspend fun history(@Query("limit") limit: Int): List<HistoryRow>
+    suspend fun history(@Query("limit") limit: Int): List<HistoryEntry>
 
     /** `POST /api/history`: save progress (the player's heartbeat). */
     @POST("api/history")
@@ -487,24 +488,6 @@ data class Feedback(
 data class FeedbackItem(
     val id: Long,
     val title: String,
-)
-
-/**
- * One row of `GET /api/history`.
- *
- * `api.history()` types the row as `HistoryEntry & { video: Video | { id } }`: the fields of
- * [org.watchcraft.android.model.HistoryEntry] plus the card. kotlinx has no way to splice one class into
- * another, so the row is restated here with [video]; [VideoRef] accepts both shapes the server sends.
- */
-@Serializable
-data class HistoryRow(
-    val video_id: String,
-    val position_s: Double,
-    val duration_s: Double? = null,
-    val finished: Boolean,
-    val updated_at: String? = null,
-    val category_id: Long? = null,
-    val video: VideoRef,
 )
 
 /** The `POST /api/history/seen` body. */

@@ -10,13 +10,13 @@ import java.util.Locale;
  * extension through as a MIME filter matches no document, so the picker shows an
  * empty folder and the page's file input becomes unusable.
  */
-final class AcceptTypes {
+public final class AcceptTypes {
     private AcceptTypes() {}
 
     /** Resolves a lowercase extension without the leading dot, or null when unknown. */
-    interface Lookup { String forExtension(String extension); }
+    public interface Lookup { String forExtension(String extension); }
 
-    static String[] mimeTypes(String[] acceptTypes, Lookup lookup) {
+    public static String[] mimeTypes(String[] acceptTypes, Lookup lookup) {
         List<String> types = new ArrayList<>();
         if (acceptTypes == null) return new String[0];
         for (String accept : acceptTypes) {

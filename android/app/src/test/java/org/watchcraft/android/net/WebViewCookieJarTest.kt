@@ -132,4 +132,14 @@ class WebViewCookieJarTest {
 
     private fun clientFor(server: MockWebServer): OkHttpClient =
         HubHttpClient.builder(HubHttpConfig(server.url("/"), "0.1.29", store)).build()
+
+    @Test
+    fun aResponseWithoutCookiesDoesNotFlushTheStore() {
+        val hub = startServer()
+        val jar = WebViewCookieJar(store, hub.url("/"))
+
+        jar.saveFromResponse(hub.url("/api/thumb/abc"), emptyList())
+
+        assertEquals(0, store.flushes)
+    }
 }

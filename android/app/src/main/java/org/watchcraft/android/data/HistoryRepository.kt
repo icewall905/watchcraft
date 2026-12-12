@@ -5,7 +5,7 @@ import org.watchcraft.android.model.HistoryIn
 import org.watchcraft.android.net.ApiResult
 import org.watchcraft.android.net.HistoryRestartIn
 import org.watchcraft.android.net.HistoryRestartOut
-import org.watchcraft.android.net.HistoryRow
+import org.watchcraft.android.model.HistoryEntry
 import org.watchcraft.android.net.HistorySaved
 import org.watchcraft.android.net.HistorySeenIn
 import org.watchcraft.android.net.HistorySeenOut
@@ -23,7 +23,7 @@ import org.watchcraft.android.net.apiCall
  */
 class HistoryRepository(private val api: HubApi) {
     /** `GET /api/history?limit=`: this profile's history, newest first, each row with its card. */
-    suspend fun history(limit: Int = DEFAULT_LIMIT): ApiResult<List<HistoryRow>> =
+    suspend fun history(limit: Int = DEFAULT_LIMIT): ApiResult<List<HistoryEntry>> =
         apiCall { api.history(limit) }
 
     /**

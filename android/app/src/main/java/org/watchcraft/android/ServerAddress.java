@@ -5,10 +5,10 @@ import java.net.URISyntaxException;
 import java.util.Locale;
 
 /** Pure URL policy shared by onboarding, WebView navigation, and permission checks. */
-final class ServerAddress {
+public final class ServerAddress {
     private ServerAddress() {}
 
-    static String normalize(String input, boolean allowHttp) {
+    public static String normalize(String input, boolean allowHttp) {
         String value = input.trim();
         if (value.isEmpty()) throw new IllegalArgumentException("Enter your Hub server address.");
         if (!value.contains("://")) value = "https://" + value;
@@ -35,11 +35,11 @@ final class ServerAddress {
     }
 
     /** The household server moved from wc.tdgs.org to hub.tdgs.org; saved installs follow it. */
-    static String migrate(String server) {
+    public static String migrate(String server) {
         return "https://wc.tdgs.org".equals(server) ? "https://hub.tdgs.org" : server;
     }
 
-    static boolean sameOrigin(String server, String target) {
+    public static boolean sameOrigin(String server, String target) {
         try {
             URI a = new URI(server), b = new URI(target);
             return a.getHost() != null && b.getHost() != null && b.getRawUserInfo() == null &&
@@ -48,7 +48,7 @@ final class ServerAddress {
         } catch (URISyntaxException | NullPointerException e) { return false; }
     }
 
-    static boolean isWebLink(String target) {
+    public static boolean isWebLink(String target) {
         try {
             URI uri = new URI(target);
             return uri.getHost() != null && uri.getRawUserInfo() == null &&

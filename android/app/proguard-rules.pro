@@ -24,6 +24,7 @@
 -keep class org.watchcraft.android.WatcherMessaging { *; }
 -keep class org.watchcraft.android.WatcherBootReceiver { *; }
 -keep class org.watchcraft.android.InstallResultReceiver { *; }
+-keep class org.watchcraft.android.app.HubApp { *; }
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }

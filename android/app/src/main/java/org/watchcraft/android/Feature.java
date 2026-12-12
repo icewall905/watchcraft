@@ -1,15 +1,15 @@
 package org.watchcraft.android;
 
 /** Keep these destinations aligned with frontend/src/lib/navigation.ts. */
-final class Feature {
-    final String title, path, icon, group;
+public final class Feature {
+    public final String title, path, icon, group;
     /** False for pages reached inside another one (Meme Radar lives in The Commons) but still choosable as shortcuts. */
-    final boolean menu;
-    Feature(String title, String path, String icon, String group) { this(title, path, icon, group, true); }
-    Feature(String title, String path, String icon, String group, boolean menu) {
+    public final boolean menu;
+    public Feature(String title, String path, String icon, String group) { this(title, path, icon, group, true); }
+    public Feature(String title, String path, String icon, String group, boolean menu) {
         this.title = title; this.path = path; this.icon = icon; this.group = group; this.menu = menu;
     }
-    static final Feature[] ALL = {
+    public static final Feature[] ALL = {
         new Feature("The Screen", "/", "tv", "Watch"),
         new Feature("The Scroll", "/shorts", "play", "Watch"),
         new Feature("The Jukebox", "/music", "music", "Watch"),
@@ -35,7 +35,7 @@ final class Feature {
         new Feature("Statistics", "/stats", "activity", "Workshop"),
         new Feature("Settings", "/settings", "settings", "Manage")
     };
-    static String titleFor(String path) {
+    public static String titleFor(String path) {
         if (path.startsWith("/watch/")) return "Now playing";
         if (path.startsWith("/item/") || path.startsWith("/news/")) return "Reading";
         if (path.startsWith("/search") || path.startsWith("/find")) return "Search";

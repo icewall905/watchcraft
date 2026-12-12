@@ -293,6 +293,7 @@ data class HistoryIn(
  * One row of `GET /history` (`types.ts` `HistoryEntry`).
  *
  * The endpoint adds the `video: Video | { id }` payload under the row; [VideoRef] is that union.
+ * Nullable because a row whose video is gone may arrive without it.
  */
 @Serializable
 data class HistoryEntry(
@@ -302,4 +303,5 @@ data class HistoryEntry(
     val finished: Boolean,
     val updated_at: String? = null,
     val category_id: Long? = null,
+    val video: VideoRef? = null,
 )
