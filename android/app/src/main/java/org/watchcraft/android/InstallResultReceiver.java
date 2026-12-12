@@ -6,11 +6,20 @@ import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.widget.Toast;
 
-/** Reports the outcome of a self-update session started at launch or from the app's own menu. */
+/**
+ * Reports the outcome of a self-update session started at launch or from the app's own menu.
+ *
+ * The three strings below are the contract with `app/Updater.kt`, which builds the {@code PendingIntent} and
+ * reads the declined version back: they are public so the Kotlin side can name them instead of repeating the
+ * literals (widening only — nothing about the receiver changed).
+ */
 public final class InstallResultReceiver extends BroadcastReceiver {
-    static final String ACTION = "org.watchcraft.android.INSTALL_RESULT";
-    static final String EXTRA_VERSION = "version";
-    static final String SKIPPED = "updateSkipped";
+    /** The action this receiver is addressed with; also the manifest's receiver entry. */
+    public static final String ACTION = "org.watchcraft.android.INSTALL_RESULT";
+    /** The version an install attempt was for, so a failed or declined one can be remembered. */
+    public static final String EXTRA_VERSION = "version";
+    /** The `connection` preference holding the version the viewer declined. */
+    public static final String SKIPPED = "updateSkipped";
 
     @Override public void onReceive(Context context, Intent intent) {
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);

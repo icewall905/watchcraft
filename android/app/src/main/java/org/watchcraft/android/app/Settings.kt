@@ -60,7 +60,8 @@ private object Keys {
  * writes it, so the shell keeps working while both UIs ship in one APK.
  */
 internal object Legacy {
-    const val FILE = "connection"
+    /** `MainActivity.PREFS`: the Java shell's file name, which this side borrows rather than repeating. */
+    const val FILE = org.watchcraft.android.MainActivity.PREFS
     const val SERVER = "server"
     const val HTTP = "http"
     const val LANDING = "landing"

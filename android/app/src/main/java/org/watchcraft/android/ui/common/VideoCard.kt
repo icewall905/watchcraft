@@ -58,6 +58,9 @@ import kotlin.math.roundToInt
  * The loader is a parameter, defaulting to Coil's singleton, so this file never builds one: an `ImageLoader`
  * with its own `OkHttpClient` would lose the session cookies the shared client carries.
  *
+ * @param onLongClick "the card menu", for a touch screen: a press held on the card. `null` (the default) keeps the
+ *   card a single click target. A television gets the same menu from its own key handler, because a held D-pad
+ *   centre is not a long click.
  * @param width the card's width; the thumbnail's height follows at 16:9 ([HubMetrics]). Pass the row's width in
  *   rather than sizing the card from the outside, so the image request and the layout agree on one number.
  * @param imageLoader the app's loader, or `null` for Coil's singleton. The container supplies it once, from the
@@ -84,6 +87,7 @@ fun VideoCard(
     focusRequester: FocusRequester? = null,
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     onFocusChanged: ((Boolean) -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
 ) {
     val colors = HubTheme.colors
     val typography = HubTheme.typography
@@ -105,6 +109,7 @@ fun VideoCard(
         focusRequester = focusRequester,
         interactionSource = interactionSource,
         onFocusChanged = onFocusChanged,
+        onLongClick = onLongClick,
     ) {
         Column {
             Thumbnail(

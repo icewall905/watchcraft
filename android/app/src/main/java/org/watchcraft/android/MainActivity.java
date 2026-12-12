@@ -72,7 +72,9 @@ import java.util.concurrent.Executors;
 
 /** Native device shell. Feature pages remain served by the user's Hub instance. */
 public final class MainActivity extends ComponentActivity {
-    static final String PREFS = "connection";
+    /** The `SharedPreferences` file this shell reads and writes; the native side's name for it is
+     *  `app/Legacy.FILE`, which is this constant. Public so `app/Updater.kt` names the same file. */
+    public static final String PREFS = "connection";
     private static final int BG = 0xff110e26, PANEL = 0xff1b1740, TEXT = 0xfff0edff,
             MUTED = 0xffaaa4d2, AMBER = 0xffffb547, LINE = 0xff383252, INK = 0xff211706;
     private static final int PICK_FILE = 41, RECORD_AUDIO = 42, EXPORT_FILE = 43, DOWNLOAD_FILE = 44;

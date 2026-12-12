@@ -8,7 +8,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.watchcraft.android.player.PlayerSettings
+import org.watchcraft.android.ui.video.WatchDeps
 
 /** The one settings file. A `Context` property, so repeated container creation reuses one DataStore. */
 internal val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "settings")
@@ -17,9 +22,28 @@ internal val Context.settingsDataStore: DataStore<Preferences> by preferencesDat
  * The app's hand-rolled dependency container — no Hilt, no service locator, one instance owned by
  * `HubApp` and reached as `HubApp.container`.
  *
- * It holds only what the whole process shares: the settings store, the detected device class and a
- * scope that outlives an Activity. Nothing here touches the network; N-05 adds the OkHttp client and
- * the repositories to this class, built from [context], [settings], [deviceClass] and [appScope].
+ * It holds what the whole process shares: the settings store, the detected device class, a scope that
+ * outlives an Activity, the one HTTP stack ([network]) and the repositories built over it
+ * ([repositories]).
+ *
+ * ### The network is derived from the settings, once
+ *
+ * [wiring] is the single place that turns a saved [Settings] into a client: it normalises and migrates the
+ * address (`serverSettingOf`), writes the migrated value back the way `MainActivity.java:130` does, installs
+ * the client ([AppNetwork.install]) and, when that produced a *different* client, rebuilds [repositories] over
+ * it. It waits for [settingsReady] first, so the import of the WebView shell's `connection` preferences has
+ * landed before the first address is judged — otherwise the container would install "no server" for a device
+ * that has had one for a year, and only fix it a frame later.
+ *
+ * A repository set therefore never mixes one server's client with another's, and the screens only ever read
+ * `container.repositories`: null means "no usable server", which is the setup screen, not an error.
+ *
+ * ### What is still somebody else's
+ *
+ * **N-24 (the profile cookie)** will feed `X-Profile-Id` from `wc_profile_<account>` instead of
+ * [Settings.activeProfileId]. The extension point is [AppNetwork.install]'s `profileId` parameter and the
+ * `account` lambda it is built with: this container passes the DataStore value and `null`, and N-24 replaces
+ * those two arguments (or the collector's source) without touching a screen.
  *
  * Constructing the container does no disk work: DataStore opens its file on the first read inside
  * [appScope], and the legacy preferences are opened inside [settingsReady].
@@ -36,6 +60,13 @@ class AppContainer(context: Context) {
     val settings = SettingsStore(context.settingsDataStore)
 
     /**
+     * The one HTTP stack: the client for the saved server, its config, the API over it and the image loader.
+     * `AppNetwork` is an object because OkHttp's connection pool and the cookie jar are process-wide by nature;
+     * this property is how the rest of the app reaches it without naming a singleton.
+     */
+    val network: AppNetwork = AppNetwork
+
+    /**
      * The one-time import of the WebView shell's `connection` preferences. Readers collect
      * [SettingsStore.settings], which emits the imported values as soon as this finishes, so nobody
      * has to block on it. Both the prefs file and the DataStore write happen on [appScope].
@@ -45,6 +76,94 @@ class AppContainer(context: Context) {
         settings.importLegacy(SharedPreferencesReader(legacy))
     }
 
-    // N-05 adds the OkHttp client and the `data` repositories here, built from context, settings,
-    // deviceClass and appScope. N-06 owns this file, so the wiring has to be a later ticket's line.
+    private val _server = MutableStateFlow<String?>(null)
+
+    /**
+     * The canonical origin the app is wired to — `ServerAddress.normalize` then `migrate` applied to the saved
+     * value — or `null` while this device has no usable server (or before [wiring] has seen the settings).
+     *
+     * This is the address the one client was built for, and the one the migration was written back as, so it is
+     * also what the WebView shell loads: one rule, one value, whichever half of the app asks.
+     */
+    val server: StateFlow<String?> = _server.asStateFlow()
+
+    private val _repositories = MutableStateFlow<AppRepositories?>(null)
+
+    /**
+     * The repositories over [network]'s live client, or `null` while this device has no usable server.
+     *
+     * A flow rather than a plain field so a screen that is already composed follows a server change: the
+     * value is replaced whenever a different server builds a different client.
+     */
+    val repositories: StateFlow<AppRepositories?> = _repositories.asStateFlow()
+
+    /**
+     * Keeps [network], [server] and [repositories] in line with the settings for the life of the process — the job
+     * the WebView shell did inline on every launch and the Compose shell did in a `LaunchedEffect`, now in one
+     * place that also runs while no Activity exists (an update check, a Watcher notification).
+     *
+     * Exposed like [settingsReady] so a later ticket (or a test with a `Context`) can await the first application
+     * instead of guessing when the client is there.
+     */
+    val wiring: Job = appScope.launch {
+        settingsReady.join()
+        settings.settings.collect { value -> wire(value) }
+    }
+
+    /**
+     * Coil's singleton loader, over [network]. Called from `HubApp.onCreate`, because it has to exist before the
+     * first card composes and has to outlive any Activity.
+     */
+    fun installImageLoader() = network.installImageLoader()
+
+    /**
+     * Everything the watch screen needs, over [repositories] and the client they belong to.
+     *
+     * Built here rather than in the screen for the same reason the repositories are: the player's progress
+     * writes and up-next rows have to share the one client and the one feed cache with the home rows.
+     *
+     * @param playerSettings the player's SponsorBlock and ladder preferences. Nothing loads the server's
+     *   `/settings` payload yet, so the default is the app's own defaults; the ticket that adds them swaps the
+     *   lambda here and no screen changes.
+     */
+    fun watchDeps(
+        repositories: AppRepositories,
+        playerSettings: () -> PlayerSettings = { PlayerSettings() },
+    ): WatchDeps = WatchDeps(
+        http = repositories.http,
+        config = repositories.config,
+        video = repositories.video,
+        feed = repositories.feed,
+        history = repositories.history,
+        deviceClass = deviceClass,
+        playerSettings = playerSettings,
+        // "Save to playlist": `POST /api/candidates`, the endpoint the web's add-to-playlist dialog posts
+        // (`api.ts` `addCandidate`). The chip is drawn because this is non-null — see `WatchDetailPanel`.
+        addToPlaylist = { videoId, categoryId -> repositories.feed.addCandidate(videoId, categoryId) },
+    )
+
+    /**
+     * One settings snapshot applied to the process: canonical address, persisted migration, client, repositories.
+     *
+     * `settings.setServer` is called only when the migration changed something, so this is not a DataStore write
+     * per launch, and the write it does make re-enters here once with nothing left to change.
+     */
+    private suspend fun wire(value: Settings) {
+        val setting = serverSettingOf(value.server, value.httpAllowed)
+        // `MainActivity.java:130`: the migrated address is written back, so the next launch reads the canonical
+        // one. Only a real difference is written — this re-enters here once with nothing left to change.
+        setting.stored?.let { migrated -> settings.setServer(migrated) }
+        // N-24's extension point: the profile for `X-Profile-Id` comes from `Settings.activeProfileId` here and
+        // from `wc_profile_<account>` after T-222, which is why `AppNetwork.install` takes it as a value rather
+        // than reading the DataStore itself.
+        val client = network.install(context, setting.origin, value.activeProfileId)
+        val config = network.config()
+        _server.value = setting.origin
+        val current = _repositories.value
+        if (client == null || config == null) {
+            _repositories.value = null
+            return
+        }
+        if (current == null || current.http !== client) _repositories.value = AppRepositories(client, config)
+    }
 }

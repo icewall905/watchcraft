@@ -4,9 +4,11 @@ import org.watchcraft.android.model.Candidate
 import org.watchcraft.android.model.Category
 import org.watchcraft.android.model.HomeRow
 import org.watchcraft.android.net.ApiResult
+import org.watchcraft.android.net.CandidateIn
 import org.watchcraft.android.net.ChannelPayload
 import org.watchcraft.android.net.HubApi
 import org.watchcraft.android.net.HubPath
+import org.watchcraft.android.net.OkOut
 import org.watchcraft.android.net.ShortsFeed
 import org.watchcraft.android.net.ShortsPage
 import org.watchcraft.android.net.apiCall
@@ -78,6 +80,20 @@ class FeedRepository(
 
     /** `GET /api/categories/{id}`: one list. */
     suspend fun category(id: Long): ApiResult<Category> = apiCall { api.category(id) }
+
+    /**
+     * `POST /api/candidates`: put [videoId] in [categoryId] by hand — the watch screen's "Save to playlist".
+     *
+     * The web's `addCandidate` (`api.ts:243`) is the same call, from its add-to-playlist dialog. A manual add is
+     * accepted without the curator's vote, so the answer is only `{"ok": true}`; the card then shows up in the
+     * category's accepted page once the worker has enriched it.
+     *
+     * Nothing is invalidated in [BackCache] here: the list that changed is a category page, which the category
+     * screen refetches on the next visit anyway (its own `backKey`), and a guessed edit would be a page the server
+     * never sent.
+     */
+    suspend fun addCandidate(videoId: String, categoryId: Long): ApiResult<OkOut> =
+        apiCall { api.addCandidate(CandidateIn(video_id = videoId, category_id = categoryId)) }
 
     /**
      * `GET /api/feed/category/{id}?status=&offset=&limit=&include_watched=&after=`: one page of candidates.

@@ -2,7 +2,7 @@ package org.watchcraft.android.ui.common
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
@@ -62,6 +62,10 @@ import org.watchcraft.android.ui.theme.HubTheme
  * feedback, as on the web — and no scale animation is created at all rather than an animation to 1.0.
  *
  * @param onClick what D-pad OK or a tap does. The card is one click target, like the web's stretched link.
+ * @param onLongClick a press held on the card, or `null` for a card with no menu. Touch only: a remote's long
+ *   press is the key handler a screen installs itself (`ui/home`'s `HoldToOpen`), because Compose's click handling
+ *   does not turn a held D-pad centre into a long click. `null` is the default and leaves the card exactly as it
+ *   was — one click target, no gesture to wait out.
  * @param cornerRadius the card's radius from [HubShapes]; the ring follows it and is drawn *outside* the card,
  *   like a `box-shadow` spread, so a row must leave [HubMetrics.focusRoom] around its cards.
  * @param focusRequester the handle a shelf uses to put focus back on this card after playback (see
@@ -78,6 +82,7 @@ fun FocusCard(
     focusRequester: FocusRequester? = null,
     interactionSource: MutableInteractionSource = remember { MutableInteractionSource() },
     onFocusChanged: ((Boolean) -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.() -> Unit,
 ) {
     val focus = HubTheme.focus
@@ -91,11 +96,15 @@ fun FocusCard(
             .hubFocusVisual(visual, focus, shape)
             .onFocusChanged { state -> onFocusChanged?.invoke(state.isFocused) }
             .semantics(mergeDescendants = true) {}
-            .clickable(
+            // `combinedClickable`, not `clickable`: a card with a menu has to be able to tell a press from a
+            // hold, and on a phone there is no MENU key and no focused card to hold OK on. With `onLongClick` at
+            // `null` this is `clickable` with one more defaulted argument — the gesture waits for nothing.
+            .combinedClickable(
                 interactionSource = interactionSource,
                 indication = if (HubTheme.isTelevision) null else ripple(),
                 enabled = enabled,
                 onClick = onClick,
+                onLongClick = onLongClick,
             ),
         content = content,
     )

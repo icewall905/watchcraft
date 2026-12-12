@@ -33,5 +33,23 @@
                 <category android:name="android.intent.category.DEFAULT" />
             </intent-filter>
         </activity>
+        <!-- The native Compose shell (N-07). No LAUNCHER/LEANBACK/HOME filters yet, so the shipped app's
+             entry point stays the Java WebView activity above until N-08 lands and the lead moves the
+             filters here. Same window and configuration handling as that activity: a rotation must not
+             recreate the shell once the WebView lives in it.
+
+             Two additions the native player needs, and the Java activity does not get (its attributes stay
+             exactly as they were, byte for byte):
+
+             - supportsPictureInPicture: the player arms auto-enter on a phone (`WatchSystemEffects`,
+               `WatchPip.arm`); without this flag `setPictureInPictureParams` throws and PiP stays off.
+             - screenLayout in configChanges: a PiP transition is a configuration change of its own kind and,
+               without it, would recreate the activity mid-playback. `WatchSystemEffects` asks for
+               screenSize|smallestScreenSize|screenLayout|orientation at minimum; the rest is what the Java
+               activity already declares. -->
+        <activity android:name=".app.MainActivity" android:exported="false"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden|smallestScreenSize|uiMode"
+            android:supportsPictureInPicture="true"
+            android:enableOnBackInvokedCallback="true" android:windowSoftInputMode="adjustResize" />
     </application>
 </manifest>

@@ -144,6 +144,16 @@ interface HubApi {
         @Header("X-Profile-Id") profileId: Long? = null,
     ): List<Candidate>
 
+    /**
+     * `POST /api/candidates`: add one video to a playlist by hand (`addCandidate` in `api.ts:243`).
+     *
+     * The worker enriches and judges the video like any other, but a manual add is always accepted — this is
+     * "Save to playlist" on the watch screen, not a way to offer something to the curator. The answer is
+     * `{"ok": true}` and nothing else.
+     */
+    @POST("api/candidates")
+    suspend fun addCandidate(@Body body: CandidateIn): OkOut
+
     /** `GET /api/categories`: this profile's lists, in display order. */
     @GET("api/categories")
     suspend fun categories(): List<Category>
@@ -455,6 +465,18 @@ data class UnlockIn(val pin: String)
 /** The `{ "ok": true }` envelope most write endpoints answer with. */
 @Serializable
 data class OkOut(val ok: Boolean)
+
+/**
+ * The `POST /api/candidates` body (`CandidateIn` in `backend/bt/api/core.py`): the video and the list it joins.
+ *
+ * Both fields are required by the server and neither has a Kotlin default, so `HubJson` cannot drop one from the
+ * body — a candidate without its category is a 422.
+ */
+@Serializable
+data class CandidateIn(
+    val video_id: String,
+    val category_id: Long,
+)
 
 /** The `POST /api/feedback` body. `category_id`, `chips` and `text` are only sent when given. */
 @Serializable

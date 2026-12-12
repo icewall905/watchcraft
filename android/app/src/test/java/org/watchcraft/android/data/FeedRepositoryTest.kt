@@ -211,6 +211,23 @@ class FeedRepositoryTest : RepositoryTest() {
     }
 
     @Test
+    fun addCandidatePostsTheVideoAndItsListTheWayTheWebDoes() = runBlocking {
+        // `api.ts:243` `addCandidate(video_id, category_id)`: a bare JSON body, no query, no header of its own —
+        // the profile comes from the shared client (`X-Profile-Id`), which is what decides whose list it joins.
+        enqueueJson("""{"ok":true}""")
+        val feed = repo
+
+        val saved = feed.addCandidate(videoId = "dQw4w9WgXcQ", categoryId = 7).getOrNull()
+
+        assertEquals(true, saved?.ok)
+        val request = takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/candidates", request.target)
+        assertEquals("""{"video_id":"dQw4w9WgXcQ","category_id":7}""", request.body?.utf8())
+        assertEquals(PROFILE_ID.toString(), request.headers["X-Profile-Id"])
+    }
+
+    @Test
     fun shortsFeedsCarryTheirCountersOnTopOfTheList() = runBlocking {
         enqueueJson("[${Fixtures.SHORTS_FEED}]")
         val feed = repo

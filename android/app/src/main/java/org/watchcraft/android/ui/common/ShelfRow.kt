@@ -78,6 +78,9 @@ import org.watchcraft.android.ui.theme.HubTheme
  * animation stays inside that card's draw phase (see [FocusCard]), so a D-pad move along fifty cards composes
  * nothing and draws two cards.
  *
+ * @param onItemLongClick the card menu on a touch screen — a press held on a card. `null` (the default) keeps every
+ *   card a single click target, so a row without a menu is untouched. On a television the same menu comes from the
+ *   screen's key handler (a held D-pad centre is not a long click).
  * @param accent the row's colour (`--cat` in `Row.svelte`): the bar before the title and the badge's tint.
  *   `HomeRow.color` is a CSS hex string; the screen maps it, this takes the resolved colour.
  * @param state hoisted so a screen can keep several rows' scroll positions, and so restoring one row does not
@@ -91,6 +94,7 @@ fun ShelfRow(
     items: List<VideoCardModel>,
     onItemClick: (VideoCardModel) -> Unit,
     modifier: Modifier = Modifier,
+    onItemLongClick: ((VideoCardModel) -> Unit)? = null,
     emoji: String? = null,
     accent: Color = HubTheme.colors.ai,
     badge: String? = null,
@@ -163,6 +167,7 @@ fun ShelfRow(
                     onClick = { onItemClick(model) },
                     width = cardWidth,
                     imageLoader = imageLoader,
+                    onLongClick = onItemLongClick?.let { longClick -> { longClick(model) } },
                     focusRequester = requester,
                     onFocusChanged = { focused ->
                         if (focused) {

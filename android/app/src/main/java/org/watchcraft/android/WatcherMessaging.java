@@ -29,7 +29,9 @@ import java.util.Set;
 public class WatcherMessaging extends Service {
     public static final String STATUS_CHANNEL = "watcher_connection";
     public static final String MESSAGE_CHANNEL = "watcher_updates";
-    static final String OPEN = "org.watchcraft.android.OPEN_WATCHER";
+    public static final String OPEN = "org.watchcraft.android.OPEN_WATCHER";
+    /** The server that raised the notification, so a broadcast opens the right Hub. */
+    public static final String EXTRA_SERVER = "notification_server";
     private volatile boolean running;
     private volatile HttpURLConnection connection;
     private volatile WatcherConnection listening;
@@ -160,7 +162,7 @@ public class WatcherMessaging extends Service {
         for (int i = 0; i < stored.length(); i++) recent.add(stored.getString(i));
         if (dedupe.startsWith("watcher-") && !recent.contains(dedupe) && WatcherStore.enabled(this) && permitted(this)) {
             Intent open = new Intent(this, MainActivity.class).setAction(OPEN)
-                    .putExtra("notification_server", config.server())
+                    .putExtra(EXTRA_SERVER, config.server())
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             PendingIntent pending = PendingIntent.getActivity(this, 2, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             Notification message = new Notification.Builder(this, MESSAGE_CHANNEL).setSmallIcon(android.R.drawable.ic_popup_reminder)
