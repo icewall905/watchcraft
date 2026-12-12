@@ -289,6 +289,7 @@ def test_a_big_sweep_is_one_activity_line_instead_of_hundreds():
         assert svc.purge_unwanted(s) == 120
     events = download_events(mark)
     assert len(events) == 1 and "12 saved copies" in events[0].message
+    assert "12 with no playlist left" in events[0].message  # the counts read as a sentence, not "12 its playlist"
     with session() as s:
         mark = s.exec(select(func.max(AgentEvent.id))).one() or 0
         _done(s, "vid00000020", 10)

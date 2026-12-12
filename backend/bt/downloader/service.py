@@ -273,6 +273,9 @@ def unwanted_reasons(s: Session) -> dict[str, str]:
 
 
 BULK_EVICTS = 10  # a batch this size is one line in the activity feed, not a flood of them
+# The per-copy lines read "🗑️ Evicted <title> — its playlist was deleted"; the summary counts them instead,
+# where "908 its playlist was deleted" would not parse.
+BULK_LABELS = {"its playlist was deleted": "with no playlist left"}
 
 
 def _evict_many(s: Session, todo: dict[str, str]) -> int:
@@ -285,7 +288,8 @@ def _evict_many(s: Session, todo: dict[str, str]) -> int:
             freed += evict(s, d, reason, announce=not bulk)
             counts[reason] = counts.get(reason, 0) + 1
     if bulk and freed:
-        why = ", ".join(f"{n} {reason}" for reason, n in sorted(counts.items(), key=lambda kv: -kv[1]))
+        why = ", ".join(f"{n} {BULK_LABELS.get(reason, reason)}"
+                        for reason, n in sorted(counts.items(), key=lambda kv: -kv[1]))
         emit("download", f"🧹 Freed {freed / 1e9:.1f} GB: {sum(counts.values())} saved copies nobody wants "
                          f"any more ({why})", "info", payload={"freed_bytes": freed, "counts": counts})
     return freed
