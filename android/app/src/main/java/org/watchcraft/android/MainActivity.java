@@ -72,6 +72,7 @@ import java.util.concurrent.Executors;
 
 /** Native device shell. Feature pages remain served by the user's Hub instance. */
 public final class MainActivity extends ComponentActivity {
+    static final String PREFS = "connection";
     private static final int BG = 0xff110e26, PANEL = 0xff1b1740, TEXT = 0xfff0edff,
             MUTED = 0xffaaa4d2, AMBER = 0xffffb547, LINE = 0xff383252, INK = 0xff211706;
     private static final int PICK_FILE = 41, RECORD_AUDIO = 42, EXPORT_FILE = 43, DOWNLOAD_FILE = 44;
@@ -102,11 +103,11 @@ public final class MainActivity extends ComponentActivity {
     private byte[] exportBytes;
     private String exportOrigin, pendingDownload, downloadOrigin, downloadCookie, downloadAgent;
     private ConnectivityManager.NetworkCallback networkCallback;
-    private boolean updateBusy, tvModeApplied;
+    private boolean updateBusy, tvModeApplied, updateCheckedOnLaunch;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        prefs = getSharedPreferences("connection", MODE_PRIVATE);
+        prefs = getSharedPreferences(PREFS, MODE_PRIVATE);
         root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(BG);
         root.setFitsSystemWindows(false);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
@@ -491,7 +492,11 @@ public final class MainActivity extends ComponentActivity {
             // Older servers work too: remove only the duplicate web navigation, leaving profile/AI controls intact.
             view.evaluateJavascript("(()=>{let s=document.getElementById('wc-android-shell');if(!s){s=document.createElement('style');s.id='wc-android-shell';document.head.append(s)}s.textContent=" + JSONObject.quote(SHELL_CSS) + ";})()", null);
             if (!loadingFailed) clearError(); updateLocation(url);
-            if (!loadingFailed) applyTvMode(view);
+            if (!loadingFailed) {
+                applyTvMode(view);
+                // Once per start, and only after the screen has settled: a launch never waits on GitHub.
+                view.postDelayed(MainActivity.this::autoCheckForUpdate, 8000);
+            }
         }
         @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) { denyMicrophone(); updateLocation(url); }
         @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -613,6 +618,12 @@ public final class MainActivity extends ComponentActivity {
     private void retryWhenOnline() {
         runOnUiThread(() -> { if (!destroyed && web != null && loadingFailed) { clearError(); web.reload(); } });
     }
+    /** Look for a newer release on launch, without a toast when there is nothing to do. */
+    private void autoCheckForUpdate() {
+        if (updateCheckedOnLaunch || destroyed) return;
+        updateCheckedOnLaunch = true;
+        checkForUpdate(true);
+    }
     /** Driven by a remote or a finger, never a pointer: every install stays in TV mode. */
     private void applyTvMode(WebView view) {
         if (tvModeApplied) return;
@@ -627,9 +638,10 @@ public final class MainActivity extends ComponentActivity {
     private static final String RELEASES_API = "https://api.github.com/repos/icewall905/watchcraft/releases?per_page=30";
 
     /** Fetch the newest android-v* release and hand it to the system installer, so the TV updates itself. */
-    private void checkForUpdate() {
-        if (updateBusy) { toast("Still checking..."); return; }
-        updateBusy = true; toast("Checking for a newer version...");
+    private void checkForUpdate(boolean silent) {
+        if (updateBusy) { if (!silent) toast("Still checking..."); return; }
+        updateBusy = true;
+        if (!silent) toast("Checking for a newer version...");
         io.execute(() -> {
             try {
                 JSONArray releases = new JSONArray(fetchText(RELEASES_API));
@@ -648,7 +660,13 @@ public final class MainActivity extends ComponentActivity {
                     }
                 }
                 if (newest == null || url == null) {
-                    runOnUiThread(() -> { updateBusy = false; toast("The Hub " + BuildConfig.VERSION_NAME + " is up to date."); });
+                    runOnUiThread(() -> { updateBusy = false;
+                        if (!silent) toast("The Hub " + BuildConfig.VERSION_NAME + " is up to date."); });
+                    return;
+                }
+                // Declined already: stay quiet until the menu asks again or a newer version appears.
+                if (silent && newest.equals(prefs.getString(InstallResultReceiver.SKIPPED, ""))) {
+                    runOnUiThread(() -> updateBusy = false);
                     return;
                 }
                 File apk = new File(getCacheDir(), "watchcraft-" + newest + ".apk");
@@ -656,7 +674,8 @@ public final class MainActivity extends ComponentActivity {
                 String version = newest;
                 runOnUiThread(() -> { updateBusy = false; installApk(apk, version); });
             } catch (Exception e) {
-                runOnUiThread(() -> { updateBusy = false; toast("Update check failed: " + e.getMessage()); });
+                runOnUiThread(() -> { updateBusy = false;
+                    if (!silent) toast("Update check failed: " + e.getMessage()); });
             }
         });
     }
@@ -711,7 +730,8 @@ public final class MainActivity extends ComponentActivity {
                 }
                 int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
                 PendingIntent result = PendingIntent.getBroadcast(this, 0,
-                        new Intent(this, InstallResultReceiver.class).setAction(InstallResultReceiver.ACTION), flags);
+                        new Intent(this, InstallResultReceiver.class).setAction(InstallResultReceiver.ACTION)
+                                .putExtra(InstallResultReceiver.EXTRA_VERSION, version), flags);
                 session.commit(result.getIntentSender());
             } finally { session.close(); }
             toast("Installing The Hub " + version + "...");
@@ -758,7 +778,7 @@ public final class MainActivity extends ComponentActivity {
     private void connectionOptions() {
         LinearLayout sheet = openSheet("Server & app", null, null); gap(sheet, 12);
         sheetRow(sheet, "server", "Change server", "Connected to " + server.replaceFirst("^https?://", "") + ". Your profile and settings belong to this server.", false, v -> { menu.dismiss(); showSetup(); });
-        sheetRow(sheet, "refresh", "Check for updates", "The Hub " + BuildConfig.VERSION_NAME, false, v -> { menu.dismiss(); checkForUpdate(); });
+        sheetRow(sheet, "refresh", "Check for updates", "The Hub " + BuildConfig.VERSION_NAME, false, v -> { menu.dismiss(); checkForUpdate(false); });
         // When The Hub is the TV's home screen the system app row is gone, so this is the only way into Wi-Fi and Developer options.
         sheetRow(sheet, "settings", "Android settings", "Wi-Fi, Developer options and the apps on this device", false, v -> {
             menu.dismiss();

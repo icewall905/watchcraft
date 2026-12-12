@@ -6,9 +6,11 @@ import android.content.Intent;
 import android.content.pm.PackageInstaller;
 import android.widget.Toast;
 
-/** Reports the outcome of a self-update session started from the app's own menu. */
+/** Reports the outcome of a self-update session started at launch or from the app's own menu. */
 public final class InstallResultReceiver extends BroadcastReceiver {
     static final String ACTION = "org.watchcraft.android.INSTALL_RESULT";
+    static final String EXTRA_VERSION = "version";
+    static final String SKIPPED = "updateSkipped";
 
     @Override public void onReceive(Context context, Intent intent) {
         int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
@@ -21,9 +23,16 @@ public final class InstallResultReceiver extends BroadcastReceiver {
             }
             return;
         }
+        boolean installed = status == PackageInstaller.STATUS_SUCCESS;
+        String version = intent.getStringExtra(EXTRA_VERSION);
+        if (!installed && version != null) {
+            // Declined or failed: the next launch stays quiet about this version, and the menu can still ask.
+            context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+                    .edit().putString(SKIPPED, version).apply();
+        }
         String detail = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
         Toast.makeText(context,
-                status == PackageInstaller.STATUS_SUCCESS ? "The Hub is updated." : "Update failed: " + detail,
+                installed ? "The Hub is updated." : "Update failed: " + detail,
                 Toast.LENGTH_LONG).show();
     }
 }
