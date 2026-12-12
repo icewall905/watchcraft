@@ -8,6 +8,7 @@ import signal
 from fastapi import Depends, FastAPI, Request
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.gzip import GZipMiddleware
 
 from . import auth, parental
 from .hub import api as hub_api, engine as hub_engine, master_api as hub_master_api, sharing as hub_sharing, moodboards, moodboard_imports, board_curator, board_brief, pinterest_live, extension as hub_extension, moodboard_share
@@ -73,6 +74,9 @@ app = FastAPI(title="The Hub", docs_url="/api/docs", openapi_url="/api/openapi.j
               dependencies=[Depends(parental.gate)])
 
 app.add_middleware(auth.AuthMiddleware)
+# The TV reparses the whole bundle on every launch: send the text compressed. Starlette already skips
+# image/*, video/* and audio/*, so the media the cache serves costs nothing extra.
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 app.include_router(auth.router, prefix="/api")
 app.include_router(core.router, prefix="/api")
 app.include_router(accounts_api.router, prefix="/api")
@@ -107,9 +111,21 @@ app.include_router(jellyfin_api.router, prefix="/api")
 def health():
     return {"ok": True}
 
+class AppAssets(StaticFiles):
+    """SvelteKit puts a content hash in every name under `_app/immutable`, so one download lasts until the
+    hash changes; without this the browser revalidates ~60 files at every launch. `version.json` has to
+    stay fresh or a new build is never noticed."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = ("public, max-age=31536000, immutable"
+                                             if path.startswith("immutable/") else "no-cache")
+        return response
+
+
 if STATIC_DIR.exists():
     if (STATIC_DIR / "_app").exists():
-        app.mount("/_app", StaticFiles(directory=STATIC_DIR / "_app"), name="app-assets")
+        app.mount("/_app", AppAssets(directory=STATIC_DIR / "_app"), name="app-assets")
 
     @app.get("/{path:path}", include_in_schema=False)
     def spa(path: str, request: Request):
