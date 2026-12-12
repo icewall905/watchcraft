@@ -5,6 +5,9 @@ node_modules/
 frontend/build/
 frontend/.svelte-kit/
 data/
+# The native app's data layer is a Kotlin package, not the Hub's runtime state.
+!android/app/src/main/java/org/watchcraft/android/data/
+!android/app/src/test/java/org/watchcraft/android/data/
 .env
 backend/by/static/
 
