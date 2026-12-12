@@ -6,17 +6,21 @@ import androidx.activity.ComponentActivity;
 import androidx.activity.OnBackPressedCallback;
 import android.app.AlertDialog;
 import android.app.Dialog;
+import android.app.PendingIntent;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.PackageInstaller;
 import android.content.res.Configuration;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Build;
@@ -53,9 +57,13 @@ import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.json.JSONTokener;
+import java.io.File;
+import java.io.FileInputStream;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -93,6 +101,8 @@ public final class MainActivity extends ComponentActivity {
     private WatcherConnection pendingWatcher;
     private byte[] exportBytes;
     private String exportOrigin, pendingDownload, downloadOrigin, downloadCookie, downloadAgent;
+    private ConnectivityManager.NetworkCallback networkCallback;
+    private boolean updateBusy;
 
     @Override public void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
@@ -122,6 +132,7 @@ public final class MainActivity extends ComponentActivity {
             }
             catch (IllegalArgumentException ignored) { showSetup(); }
         } else showSetup();
+        watchNetwork();
     }
 
     private void showSetup() {
@@ -589,6 +600,140 @@ public final class MainActivity extends ComponentActivity {
     }
     private void clearError() { if (errorPanel != null && content != null) content.removeView(errorPanel); errorPanel = null; }
 
+    /** Reload as soon as the network returns, so a boot that beats Wi-Fi does not leave the error card up. */
+    private void watchNetwork() {
+        ConnectivityManager cm = (ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE);
+        if (cm == null) return;
+        networkCallback = new ConnectivityManager.NetworkCallback() {
+            @Override public void onAvailable(Network network) { retryWhenOnline(); }
+        };
+        try { cm.registerDefaultNetworkCallback(networkCallback); } catch (Exception ignored) { networkCallback = null; }
+    }
+    private void retryWhenOnline() {
+        runOnUiThread(() -> { if (!destroyed && web != null && loadingFailed) { clearError(); web.reload(); } });
+    }
+    private void deviceModeSheet() {
+        if (web == null || !pageReady) { toast("Open The Hub before changing the device mode."); return; }
+        web.evaluateJavascript("localStorage.getItem('wc.deviceMode')==='tv'?'tv':'desktop'", value -> {
+            String current = value == null ? "desktop" : value.replace("\"", "").trim();
+            LinearLayout sheet = openSheet("Device mode", "Choose the layout this screen uses.", null); gap(sheet, 12);
+            sheetRow(sheet, "tv", "TV mode", "Big focus targets for the remote", "tv".equals(current), v -> setDeviceMode("tv"));
+            sheetRow(sheet, "screen", "Desktop", "Sidebar and pointer layout", !"tv".equals(current), v -> setDeviceMode("desktop"));
+            showSheet(false);
+        });
+    }
+    private void setDeviceMode(String mode) {
+        menu.dismiss();
+        if (web == null) return;
+        web.evaluateJavascript("localStorage.setItem('wc.deviceMode','" + mode + "');location.reload();", null);
+        toast("tv".equals(mode) ? "TV mode on" : "Desktop mode on");
+    }
+
+    private static final String RELEASES_API = "https://api.github.com/repos/icewall905/watchcraft/releases?per_page=30";
+
+    /** Fetch the newest android-v* release and hand it to the system installer, so the TV updates itself. */
+    private void checkForUpdate() {
+        if (updateBusy) { toast("Still checking..."); return; }
+        updateBusy = true; toast("Checking for a newer version...");
+        io.execute(() -> {
+            try {
+                JSONArray releases = new JSONArray(fetchText(RELEASES_API));
+                String newest = null, url = null;
+                for (int i = 0; i < releases.length(); i++) {
+                    JSONObject release = releases.getJSONObject(i);
+                    String tag = release.optString("tag_name", "");
+                    if (!tag.startsWith("android-v")) continue;
+                    String version = tag.substring("android-v".length());
+                    if (!newerThan(version, BuildConfig.VERSION_NAME) || (newest != null && !newerThan(version, newest))) continue;
+                    JSONArray assets = release.optJSONArray("assets");
+                    for (int a = 0; assets != null && a < assets.length(); a++) {
+                        JSONObject asset = assets.getJSONObject(a);
+                        if (!asset.optString("name", "").endsWith(".apk")) continue;
+                        newest = version; url = asset.optString("browser_download_url", null); break;
+                    }
+                }
+                if (newest == null || url == null) {
+                    runOnUiThread(() -> { updateBusy = false; toast("The Hub " + BuildConfig.VERSION_NAME + " is up to date."); });
+                    return;
+                }
+                File apk = new File(getCacheDir(), "watchcraft-" + newest + ".apk");
+                download(url, apk);
+                String version = newest;
+                runOnUiThread(() -> { updateBusy = false; installApk(apk, version); });
+            } catch (Exception e) {
+                runOnUiThread(() -> { updateBusy = false; toast("Update check failed: " + e.getMessage()); });
+            }
+        });
+    }
+    private String fetchText(String address) throws Exception {
+        HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
+        c.setRequestProperty("User-Agent", "TheHub/" + BuildConfig.VERSION_NAME);
+        c.setConnectTimeout(15000); c.setReadTimeout(15000);
+        try (InputStream in = c.getInputStream()) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[16384]; int read;
+            while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+            return out.toString("UTF-8");
+        } finally { c.disconnect(); }
+    }
+    private void download(String address, File target) throws Exception {
+        for (int hop = 0; hop < 5; hop++) {
+            HttpURLConnection c = (HttpURLConnection) new URL(address).openConnection();
+            c.setRequestProperty("User-Agent", "TheHub/" + BuildConfig.VERSION_NAME);
+            c.setInstanceFollowRedirects(false); c.setConnectTimeout(15000); c.setReadTimeout(30000);
+            int code = c.getResponseCode();
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                String next = c.getHeaderField("Location"); c.disconnect();
+                if (next == null) throw new IllegalStateException("Redirect without a target");
+                address = next; continue;
+            }
+            if (code != 200) { c.disconnect(); throw new IllegalStateException("Download returned HTTP " + code); }
+            try (InputStream in = c.getInputStream(); OutputStream out = new java.io.FileOutputStream(target)) {
+                byte[] buffer = new byte[65536]; int read;
+                while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+            } finally { c.disconnect(); }
+            return;
+        }
+        throw new IllegalStateException("Too many redirects");
+    }
+    private void installApk(File apk, String version) {
+        if (!getPackageManager().canRequestPackageInstalls()) {
+            toast("Allow The Hub to install apps, then check for updates again.");
+            try { startActivity(new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:" + getPackageName()))); }
+            catch (ActivityNotFoundException ignored) { }
+            return;
+        }
+        try {
+            PackageInstaller installer = getPackageManager().getPackageInstaller();
+            PackageInstaller.Session session = installer.openSession(installer.createSession(
+                    new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL)));
+            try {
+                try (OutputStream out = session.openWrite("watchcraft", 0, apk.length());
+                     FileInputStream in = new FileInputStream(apk)) {
+                    byte[] buffer = new byte[65536]; int read;
+                    while ((read = in.read(buffer)) > 0) out.write(buffer, 0, read);
+                    session.fsync(out);
+                }
+                int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+                PendingIntent result = PendingIntent.getBroadcast(this, 0,
+                        new Intent(this, InstallResultReceiver.class).setAction(InstallResultReceiver.ACTION), flags);
+                session.commit(result.getIntentSender());
+            } finally { session.close(); }
+            toast("Installing The Hub " + version + "...");
+        } catch (Exception e) { toast("Could not start the update: " + e.getMessage()); }
+    }
+    private static boolean newerThan(String candidate, String current) {
+        String[] a = candidate.split("\\."), b = current.split("\\.");
+        for (int i = 0; i < Math.max(a.length, b.length); i++) {
+            int left = i < a.length ? number(a[i]) : 0, right = i < b.length ? number(b[i]) : 0;
+            if (left != right) return left > right;
+        }
+        return false;
+    }
+    private static int number(String part) {
+        try { return Integer.parseInt(part.replaceAll("[^0-9].*$", "")); } catch (NumberFormatException e) { return 0; }
+    }
+
     private void showMenu() {
         LinearLayout sheet = openSheet("Your Hub", null, null); String here = pagePath(), group = "";
         for (Feature f : Feature.ALL) {
@@ -598,6 +743,7 @@ public final class MainActivity extends ComponentActivity {
         }
         gap(sheet, 24); Button navigation = action("Customize bottom bar", false); navigation.setOnClickListener(v -> navigationSettings()); sheet.addView(navigation);
         gap(sheet, 12); Button start = action("Start page: " + Feature.titleFor(landing()), false); start.setOnClickListener(v -> chooseLanding()); sheet.addView(start);
+        gap(sheet, 12); Button mode = action("Device mode", false); mode.setOnClickListener(v -> deviceModeSheet()); sheet.addView(mode);
         gap(sheet, 12); Button connection = action("Server & app", false); connection.setOnClickListener(v -> { menu.dismiss(); connectionOptions(); }); sheet.addView(connection);
         showSheet(true);
     }
@@ -618,7 +764,13 @@ public final class MainActivity extends ComponentActivity {
     private void connectionOptions() {
         LinearLayout sheet = openSheet("Server & app", null, null); gap(sheet, 12);
         sheetRow(sheet, "server", "Change server", "Connected to " + server.replaceFirst("^https?://", "") + ". Your profile and settings belong to this server.", false, v -> { menu.dismiss(); showSetup(); });
-        sheetRow(sheet, "refresh", "Updates", "The Hub " + BuildConfig.VERSION_NAME, false, v -> { menu.dismiss(); openExternal("https://github.com/icewall905/watchcraft/releases"); });
+        sheetRow(sheet, "refresh", "Check for updates", "The Hub " + BuildConfig.VERSION_NAME, false, v -> { menu.dismiss(); checkForUpdate(); });
+        // When The Hub is the TV's home screen the system app row is gone, so this is the only way into Wi-Fi and Developer options.
+        sheetRow(sheet, "settings", "Android settings", "Wi-Fi, Developer options and the apps on this device", false, v -> {
+            menu.dismiss();
+            try { startActivity(new Intent(android.provider.Settings.ACTION_SETTINGS)); }
+            catch (ActivityNotFoundException e) { toast("This device has no Settings app."); }
+        });
         showSheet(false);
     }
 
@@ -780,6 +932,11 @@ public final class MainActivity extends ComponentActivity {
     @Override protected void onResume() { super.onResume(); if (web != null) web.onResume(); WatcherMessaging.start(this); }
     @Override protected void onDestroy() {
         destroyed = true; connectionAttempt++; denyMicrophone();
+        if (networkCallback != null) {
+            try { ((ConnectivityManager) getSystemService(CONNECTIVITY_SERVICE)).unregisterNetworkCallback(networkCallback); }
+            catch (Exception ignored) { }
+            networkCallback = null;
+        }
         if (fileCallback != null) { fileCallback.onReceiveValue(null); fileCallback = null; }
         if (menu != null) menu.dismiss();
         if (web != null) { web.stopLoading(); web.destroy(); web = null; }
