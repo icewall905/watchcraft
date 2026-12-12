@@ -55,6 +55,13 @@ def _no_browser(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_trailer_downloads(monkeypatch):
+    """A film page queues its YouTube trailer in the background: real network work that no unit
+    test should start. Trailer tests switch it back on and stub the download."""
+    monkeypatch.setenv('BT_TRAILERS', '0')
+
+
+@pytest.fixture(autouse=True)
 def _no_article_age_guard(monkeypatch):
     """Feed fixtures carry fixed publication dates; the age guard would retire them as the calendar
     moves. Tests of the guard switch it back on."""

@@ -384,7 +384,38 @@ def test_marquee_detail_trailers_credits_and_series_rating(fake):
         assert played.json()['url'].startswith('/api/jellyfin/media/') and TOKEN not in played.text
 
         fake.local_trailer = False
-        assert c.get(movie_path).json()['trailer'] == {'url': 'https://www.youtube.com/watch?v=abcdefghijk'}
+        assert c.get(movie_path).json()['trailer'] == {'url': 'https://www.youtube.com/watch?v=abcdefghijk',
+                                                       'video_id': 'abcdefghijk'}
         episode = c.get(f'/api/jellyfin/items/{EP1}').json()
         assert episode['official_rating'] == 'TV-14' and episode['rating_from_series']
         assert episode['genres'] == ['Drama'] and 'trailer' not in episode
+
+
+def test_youtube_trailer_is_cached_and_served_to_the_player(fake):
+    from bt.jellyfin import trailer
+    vid = 'abcdefghijk'
+    with TestClient(app) as c:
+        _setup(c)
+        st = c.get(f'/api/jellyfin/trailer/{vid}').json()
+        assert st['status'] == 'none' and st['progress'] == 0.0
+        assert st['url'].startswith('/api/jellyfin/trailer/') and st['url'].endswith('/file')
+        assert c.get(st['url']).status_code == 404  # nothing downloaded yet
+        assert c.get('/api/jellyfin/trailer/short').status_code == 422
+        assert c.post('/api/jellyfin/trailer/short').status_code == 422
+        assert c.get('/api/jellyfin/trailer/forged/file').status_code == 403
+
+        # The page opening is what asks for the download; conftest keeps it off the network.
+        fake.local_trailer = False
+        c.get(f'/api/jellyfin/items/{MOVIE}')
+
+        p = trailer.path(vid)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b'mp4-and-more')
+        st = c.get(f'/api/jellyfin/trailer/{vid}').json()
+        assert st['status'] == 'ready' and st['progress'] == 1.0
+        f = c.get(st['url'])
+        assert f.status_code == 200 and f.content == b'mp4-and-more'
+        assert f.headers['content-type'] == 'video/mp4' and 'private' in f.headers['cache-control']
+        part = c.get(st['url'], headers={'Range': 'bytes=0-3'})
+        assert part.status_code == 206 and part.content == b'mp4-'
+        assert c.post(f'/api/jellyfin/trailer/{vid}').json()['status'] == 'ready'

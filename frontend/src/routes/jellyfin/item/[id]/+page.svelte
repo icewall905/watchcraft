@@ -4,6 +4,7 @@
 	import { focusable } from '$lib/nav';
 	import Row from '$lib/components/Row.svelte';
 	import Card from '$lib/jellyfin/Card.svelte';
+	import TrailerPlayer from '$lib/jellyfin/TrailerPlayer.svelte';
 	import { fmtRuntime, fmtTime, img, jellyfin, subtitleLine, type Item } from '$lib/jellyfin/api';
 	import { playback } from '$lib/stores/playback.svelte';
 	import { session } from '$lib/stores/session.svelte';
@@ -13,12 +14,13 @@
 	let season = $state<string | null>(null);
 	let episodes = $state<Item[]>([]);
 	let failed = $state('');
+	let trailerOpen = $state(false);
 
 	$effect(() => {
 		const v = id;
 		const version = session.version;
 		let cancelled = false;
-		it = null; failed = ''; episodes = []; season = null;
+		it = null; failed = ''; episodes = []; season = null; trailerOpen = false;
 		jellyfin.item(v).then((r) => {
 			if (cancelled || v !== id || version !== session.version) return;
 			it = r;
@@ -118,7 +120,7 @@
 						{#if 'item_id' in it.trailer}
 							<a class="btn" href={`/jellyfin/play/${it.trailer.item_id}?start=0`} use:focusable={{ group: 'd-acts' }}>▶ Play Trailer</a>
 						{:else}
-							<a class="btn" href={it.trailer.url} target="_blank" rel="noreferrer" use:focusable={{ group: 'd-acts' }}>▶ Play Trailer</a>
+							<button class="btn" use:focusable={{ group: 'd-acts', onSelect: () => (trailerOpen = true) }}>▶ Play Trailer</button>
 						{/if}
 					{/if}
 					<button class="btn" use:focusable={{ group: 'd-acts', onSelect: toggleWatched }}>{it.played ? '✓ Watched' : 'Mark watched'}</button>
@@ -192,6 +194,12 @@
 		<p class="muted pad">Loading…</p>
 	{/if}
 </div>
+
+{#if trailerOpen && it?.trailer && 'video_id' in it.trailer}
+	{#key it.trailer.video_id}
+		<TrailerPlayer videoId={it.trailer.video_id} name={it.name} onClose={() => (trailerOpen = false)} />
+	{/key}
+{/if}
 
 <style>
 	.detail { position: relative; padding-bottom: 3rem; }

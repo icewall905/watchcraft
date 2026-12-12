@@ -14,8 +14,14 @@ export type Item = {
 	rating_from_series?: boolean; studios?: string[]; countries?: string[];
 	tagline?: string; original_title?: string | null; critic_rating?: number | null;
 	video?: { width: number | null; height: number | null; codec: string | null; range: string | null };
-	trailer?: { item_id: string } | { url: string } | null;
+	trailer?: { item_id: string } | { url: string; video_id: string } | null;
 	seasons?: Item[]; episodes?: Item[]; next_up?: Item | null;
+}
+/** A film's YouTube trailer is downloaded to the server when its page opens (backend/bt/jellyfin/trailer.py). */
+export type TrailerState = {
+	status: 'ready' | 'queued' | 'downloading' | 'error' | 'none'; progress: number; error: string;
+	/** Signed media URL of the downloaded copy, for the player's <video>. */
+	url: string;
 };
 export type Status = { configured: boolean; allowed: boolean; linked: boolean; user_name: string; is_admin: boolean; server_name: string; version: string };
 export type Home = { resume: Item[]; next_up: Item[]; views: Item[]; latest: { view: Item; items: Item[] }[] };
@@ -60,6 +66,9 @@ export const jellyfin = {
 	episodes: (seriesId: string, seasonId?: string) => get<{ items: Item[] }>(`/shows/${seriesId}/episodes?${qs({ season_id: seasonId })}`),
 	played: (id: string, on: boolean) => send<{ ok: boolean }>('POST', `/items/${id}/played`, { on }),
 	favorite: (id: string, on: boolean) => send<{ ok: boolean }>('POST', `/items/${id}/favorite`, { on }),
+	// A trailer's downloaded copy: the file URL is what the in-app <video> plays (no browser tab, no ads).
+	trailerState: (videoId: string) => get<TrailerState>(`/trailer/${videoId}`, false),
+	trailerRetry: (videoId: string) => send<TrailerState>('POST', `/trailer/${videoId}`, {}, false),
 	play: (id: string, body: PlayIn) => send<Play>('POST', `/items/${id}/play`, body, false),
 	progress: (session: string, position_s: number, paused: boolean, event: 'progress' | 'stopped' = 'progress', keepalive = false) =>
 		request<{ ok: boolean }>(J + '/progress', { method: 'POST', body: { session, position_s, paused, event }, toast: false, keepalive, headers: hdrs() }),

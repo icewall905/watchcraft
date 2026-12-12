@@ -12,7 +12,7 @@ import urllib.parse as up
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
-from fastapi.responses import StreamingResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from itsdangerous import BadSignature, URLSafeSerializer
 from pydantic import BaseModel, Field
 from sqlmodel import select
@@ -23,10 +23,12 @@ from ..db import session
 from ..models import Profile
 from . import cast
 from . import client as jf
+from . import trailer as trailer_cache
 from .models import JellyfinLink
 
 router = APIRouter(prefix='/jellyfin', tags=['jellyfin'])
 _sig = URLSafeSerializer(SECRET, salt='jellyfin-media')
+_trailer_sig = URLSafeSerializer(SECRET, salt='jellyfin-trailer')
 
 ID = r'^[0-9a-fA-F-]{32,36}$'
 LIST_FIELDS = 'Overview,Genres,PrimaryImageAspectRatio,ChildCount,ProductionYear,OfficialRating,PremiereDate'
@@ -307,7 +309,8 @@ def search(q: str, pid: int = Depends(require_jellyfin)):
     return {'items': _items(pid, r.get('Items'))}
 
 
-def _youtube_trailer(value):
+def _youtube_id(value):
+    """The 11-character video id of a YouTube watch/short/embed link, or None for anything else."""
     if not isinstance(value, str):
         return None
     try:
@@ -326,7 +329,7 @@ def _youtube_trailer(value):
             return None
     except ValueError:
         return None
-    return f'https://www.youtube.com/watch?v={code}' if re.fullmatch(r'[A-Za-z0-9_-]{11}', code) else None
+    return code if re.fullmatch(r'[A-Za-z0-9_-]{11}', code) else None
 
 
 def _movie_trailer(link, pid, item_id, raw):
@@ -345,8 +348,9 @@ def _movie_trailer(link, pid, item_id, raw):
             if is_child(s, pid):
                 return None
         for candidate in raw['RemoteTrailers']:
-            if url := _youtube_trailer(candidate.get('Url')):
-                return {'url': url}
+            if video_id := _youtube_id(candidate.get('Url')):
+                # The id lets the page ask for the downloaded copy (jellyfin/trailer.py).
+                return {'url': f'https://www.youtube.com/watch?v={video_id}', 'video_id': video_id}
     return None
 
 
@@ -380,6 +384,9 @@ def detail(item_id: str, pid: int = Depends(require_jellyfin)):
         _enrich_detail(link, raw, out)
     if raw.get('Type') == 'Movie':
         out['trailer'] = _movie_trailer(link, pid, item_id, raw)
+        if out['trailer'] and 'video_id' in out['trailer']:
+            # Opening a film's page fetches its trailer, so Play Trailer is a local file by then.
+            trailer_cache.ensure(out['trailer']['video_id'])
     elif raw.get('Type') == 'Series':
         out['seasons'] = _items(pid, (_get(link, f'/Shows/{item_id}/Seasons', fields=LIST_FIELDS) or {}).get('Items'))
         nu = (_get(link, '/Shows/NextUp', seriesId=item_id, limit=1, fields=LIST_FIELDS) or {}).get('Items')
@@ -568,6 +575,55 @@ def playing(session: str, pid: int = Depends(require_jellyfin)):
             'reasons': t.get('TranscodeReasons') or [],
         },
     }
+
+
+# ---------------------------------------------------------------- trailers
+
+TRAILER_VID = re.compile(r'^[A-Za-z0-9_-]{11}$')
+
+
+def _trailer_vid(video_id: str) -> str:
+    if not TRAILER_VID.match(video_id):
+        raise HTTPException(422, 'bad video id')
+    return video_id
+
+
+def _trailer_url(video_id: str) -> str:
+    """Signed, so the player's <video> reads it like an image: no header, no PIN cookie to carry."""
+    return f'/api/jellyfin/trailer/{_trailer_sig.dumps({"t": video_id})}/file'
+
+
+def _trailer_out(video_id: str) -> dict:
+    return {**trailer_cache.state(video_id), 'url': _trailer_url(video_id)}
+
+
+@router.get('/trailer/{video_id}')
+def trailer_state(video_id: str, pid: int = Depends(require_jellyfin)):
+    """Whether a film's YouTube trailer has been fetched to disk, and where to play it from."""
+    return _trailer_out(_trailer_vid(video_id))
+
+
+@router.post('/trailer/{video_id}')
+def trailer_fetch(video_id: str, pid: int = Depends(require_jellyfin)):
+    """Ask for the trailer again after a failure, or when the page opened before it was queued."""
+    vid = _trailer_vid(video_id)
+    trailer_cache.ensure(vid, force=True)
+    return _trailer_out(vid)
+
+
+@router.get('/trailer/{token}/file')
+def trailer_file(token: str):
+    """The downloaded trailer: a local mp4, so the app's player streams it with Range support."""
+    try:
+        video_id = _trailer_sig.loads(token).get('t', '')
+    except (BadSignature, AttributeError) as e:
+        raise HTTPException(403, 'bad trailer link') from e
+    if not TRAILER_VID.match(video_id or ''):
+        raise HTTPException(403, 'bad trailer link')
+    p = trailer_cache.path(video_id)
+    if not p.is_file():
+        raise HTTPException(404, 'trailer not downloaded')
+    return FileResponse(p, media_type='video/mp4', headers={'Cache-Control': 'private, max-age=86400'})
 
 
 # ---------------------------------------------------------------- media proxy

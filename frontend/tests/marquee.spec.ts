@@ -40,3 +40,27 @@ test('movie details show trailer playback and credits, and episodes have their o
 	await expect(page.getByText('TV-14 (series rating)')).toBeVisible();
 	await expect(page.getByRole('region', { name: 'Details' }).getByText('2025-01-02')).toBeVisible();
 });
+
+test('a YouTube trailer plays from the downloaded copy inside the app', async ({ page }) => {
+	const videoId = 'abcdefghijk';
+	let ready = false;
+	const file = `/api/jellyfin/trailer/signed-${videoId}/file`;
+	const preparing = { status: 'downloading', progress: 0.4, error: '', url: file };
+	const done = { status: 'ready', progress: 1, error: '', url: file };
+	await page.route(`**/api/jellyfin/items/${movieId}`, (route) => route.fulfill({ json: {
+		...item(movieId, 'Quiet Film', 'Movie'),
+		trailer: { url: `https://www.youtube.com/watch?v=${videoId}`, video_id: videoId }
+	} }));
+	await page.route(`**/api/jellyfin/trailer/${videoId}`, (route) => route.fulfill({ json: ready ? done : preparing }));
+	await page.route(`**${file}`, (route) => route.fulfill({ status: 404 }));
+
+	await freshPage(page, `/jellyfin/item/${movieId}`);
+	await page.getByRole('button', { name: 'Play Trailer' }).click();
+	const dialog = page.getByRole('dialog', { name: 'Quiet Film trailer' });
+	await expect(dialog.getByRole('status')).toContainText('40%');
+
+	ready = true;
+	await expect(dialog.locator('video')).toHaveAttribute('src', file);
+	await dialog.getByRole('button', { name: 'Close trailer' }).click();
+	await expect(dialog).toBeHidden();
+});
