@@ -188,12 +188,14 @@ def delete_files(d: Download) -> None:
     shutil.rmtree(staging_dir(d.video_id), ignore_errors=True)
 
 
-def evict(s: Session, d: Download, reason: str) -> int:
+def evict(s: Session, d: Download, reason: str, announce: bool = True) -> int:
     size = d.size_bytes
     delete_files(d)
     d.status, d.size_bytes, d.progress = "evicted", 0, 0.0
     s.add(d)
     s.commit()
+    if not announce:
+        return size
     title = (s.get(Video, d.video_id) or Video(id=d.video_id)).title or d.video_id
     emit("download", f"🗑️ Evicted {title} ({size / 1e6:.0f} MB) — {reason}", "info", video_id=d.video_id,
          payload={"size_bytes": size, "reason": reason})
@@ -210,9 +212,10 @@ def _playing_now(d: Download) -> bool:
 
 def _unwanted(s: Session, vid: str, d: Optional[Download] = None) -> Optional[str]:
     """Why the video's local copy should be dropped now, else None:
-    'finished watching' (any profile reached the end) or 'rejected by Family or Judge' (a rejected
-    candidate while no accepted, non-dismissed one is left). Pinned copies are never dropped
-    automatically, and a recently played copy is left alone while someone may still be streaming it."""
+    'finished watching' (any profile reached the end), 'rejected by Family or Judge' (a rejected
+    candidate while no accepted, non-dismissed one is left), or 'its playlist was deleted' (a
+    finished copy no list holds any more). Pinned copies are never dropped automatically, and a
+    recently played copy is left alone while someone may still be streaming it."""
     d = d or s.get(Download, vid)
     if d is None or d.pinned or d.status == "evicted" or _playing_now(d):
         return None
@@ -222,17 +225,21 @@ def _unwanted(s: Session, vid: str, d: Optional[Download] = None) -> Optional[st
                                                          WatchHistory.finished == True)).first()  # noqa: E712
     if watched is not None:
         return "finished watching"
-    rejected = s.exec(select(Candidate.video_id).where(Candidate.video_id == vid,
-                                                       Candidate.status == "rejected")).first()  # noqa: E711
-    still_wanted = s.exec(select(Candidate.video_id).where(Candidate.video_id == vid,
-                                                           Candidate.status == "accepted",
-                                                           Candidate.dismissed == False)).first()  # noqa: E712
-    return "rejected by Family or Judge" if rejected is not None and still_wanted is None else None
+    candidates = s.exec(select(Candidate.status, Candidate.dismissed)
+                        .where(Candidate.video_id == vid)).all()
+    if not candidates:
+        # Only a finished copy: a queued row with no candidate is drop_dead_queue's to remove, so that
+        # adding the video to a new list can queue it again.
+        return "its playlist was deleted" if d.status == "done" else None
+    rejected = any(status == "rejected" for status, _ in candidates)
+    still_wanted = any(status == "accepted" and not dismissed for status, dismissed in candidates)
+    return "rejected by Family or Judge" if rejected and not still_wanted else None
 
 
 def drop_unwanted(s: Session, video_id: str) -> Optional[int]:
     """Evict one video's download immediately when it is no longer wanted (family dislike, finished
-    watching). Returns the freed bytes, or None when the copy is pinned, in use or still wanted."""
+    watching, its last playlist deleted). Returns the freed bytes, or None when the copy is pinned,
+    in use or still wanted."""
     d = s.get(Download, video_id)
     reason = _unwanted(s, video_id, d)
     return evict(s, d, reason) if reason else None
@@ -246,11 +253,11 @@ def unwanted_reasons(s: Session) -> dict[str, str]:
     ids = [d.video_id for d in rows]
     watched = set(s.exec(select(WatchHistory.video_id).where(col(WatchHistory.video_id).in_(ids),
                                                              WatchHistory.finished == True)).all())  # noqa: E712
-    wanted = set(s.exec(select(Candidate.video_id).where(col(Candidate.video_id).in_(ids),
-                                                         Candidate.status == "accepted",
-                                                         Candidate.dismissed == False)).all())  # noqa: E712
-    rejected = set(s.exec(select(Candidate.video_id).where(col(Candidate.video_id).in_(ids),
-                                                           Candidate.status == "rejected")).all())  # noqa: E711
+    listed = s.exec(select(Candidate.video_id, Candidate.status, Candidate.dismissed)
+                    .where(col(Candidate.video_id).in_(ids))).all()
+    on_a_list = {vid for vid, _, _ in listed}
+    wanted = {vid for vid, status, dismissed in listed if status == "accepted" and not dismissed}
+    rejected = {vid for vid, status, _ in listed if status == "rejected"}
     music = set(music_offline.wanted_ids(s))
     out: dict[str, str] = {}
     for d in rows:
@@ -258,21 +265,46 @@ def unwanted_reasons(s: Session) -> dict[str, str]:
             continue
         if d.video_id in watched:
             out[d.video_id] = "finished watching"
+        elif d.status == "done" and d.video_id not in on_a_list:
+            out[d.video_id] = "its playlist was deleted"
         elif d.video_id in rejected and d.video_id not in wanted:
             out[d.video_id] = "rejected by Family or Judge"
     return out
 
 
-def purge_unwanted(s: Session) -> int:
-    """Evict every download that is no longer wanted (rejected by Family/Judge, finished watching).
-    Returns the freed bytes."""
-    reasons = unwanted_reasons(s)
-    freed = 0
-    for vid, reason in reasons.items():
+BULK_EVICTS = 10  # a batch this size is one line in the activity feed, not a flood of them
+
+
+def _evict_many(s: Session, todo: dict[str, str]) -> int:
+    """Evict {video_id: reason}, announcing each copy on its own only while the batch is small."""
+    freed, counts = 0, {}
+    bulk = len(todo) > BULK_EVICTS  # e.g. the first sweep after a big playlist or profile goes
+    for vid, reason in todo.items():
         d = s.get(Download, vid)
         if d is not None and d.status != "evicted":
-            freed += evict(s, d, reason)
+            freed += evict(s, d, reason, announce=not bulk)
+            counts[reason] = counts.get(reason, 0) + 1
+    if bulk and freed:
+        why = ", ".join(f"{n} {reason}" for reason, n in sorted(counts.items(), key=lambda kv: -kv[1]))
+        emit("download", f"🧹 Freed {freed / 1e9:.1f} GB: {sum(counts.values())} saved copies nobody wants "
+                         f"any more ({why})", "info", payload={"freed_bytes": freed, "counts": counts})
     return freed
+
+
+def purge_unwanted(s: Session) -> int:
+    """Evict every download that is no longer wanted (rejected by Family/Judge, finished watching,
+    no list holding it any more). Returns the freed bytes."""
+    return _evict_many(s, unwanted_reasons(s))
+
+
+def drop_unwanted_many(s: Session, video_ids: list[str]) -> int:
+    """Drop the copies of a deleted list that nothing else wants. Returns the freed bytes."""
+    todo = {}
+    for vid in dict.fromkeys(video_ids):
+        reason = _unwanted(s, vid)
+        if reason:
+            todo[vid] = reason
+    return _evict_many(s, todo)
 
 
 def drop_dead_queue(s: Session) -> int:
@@ -679,7 +711,7 @@ class Downloader:
     def iterate(self) -> float:
         """One scheduling step. Returns seconds to sleep before the next step."""
         with session() as s:
-            purge_unwanted(s)  # rejected by Family/Judge or finished-watched: remove the copy even while paused/disabled
+            purge_unwanted(s)  # rejected, finished-watched or no list left: remove the copy even while paused/disabled
             drop_dead_queue(s)  # queued rows whose candidate is gone or dismissed: never downloadable
         b = self.blocker(check_cap=False)
         if b:

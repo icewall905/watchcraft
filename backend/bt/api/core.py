@@ -18,7 +18,7 @@ from ..accounts import ACCOUNT_KEYS, is_open
 from ..db import _deep_merge
 from ..config import COOKIES_PATH, DEFAULT_SETTINGS
 from ..db import emit, get_session, get_settings, save_setting, session, yt_request_counts
-from ..downloader.service import abs_path, drop_unwanted
+from ..downloader.service import abs_path, drop_unwanted, drop_unwanted_many
 from ..playlist import order_playlist
 from ..models import (Account, AgentEvent, Candidate, Category, Channel, Download, Feedback, Lesson, LessonEvidenceState, LessonRevision, PlaybackTarget, Profile, ProfileChannel, ReencodeJob, ReencodeResult, Video,
                       GeneratedSubtitles, WatchHistory, YtRequest, now)
@@ -470,12 +470,25 @@ def patch_category(cid: int, body: dict, pid: int = Depends(profile_id), s: Sess
 
 
 @router.delete("/categories/{cid}")
-def delete_category(cid: int, pid: int = Depends(profile_id), s: Session = Depends(get_session)):
+def delete_category(cid: int, background_tasks: BackgroundTasks, pid: int = Depends(profile_id),
+                    s: Session = Depends(get_session)):
     c = _own_category(s, pid, cid)
+    videos = list(dict.fromkeys(s.exec(select(Candidate.video_id)
+                                       .where(Candidate.category_id == cid)).all()))
     s.exec(delete(Candidate).where(Candidate.category_id == cid))
     s.delete(c)
     s.commit()
+    # The list is gone, so its offline copies are no longer wanted; anything another list still holds is kept.
+    background_tasks.add_task(_cleanup_deleted_list, videos)
     return {"ok": True}
+
+
+def _cleanup_deleted_list(video_ids: list[str]) -> None:
+    try:
+        with session() as s:
+            drop_unwanted_many(s, video_ids)
+    except Exception:  # cleanup is retried by the downloader's regular sweep
+        logging.getLogger(__name__).exception('Deferred deleted-playlist cleanup failed')
 
 
 @router.post("/categories/reorder")

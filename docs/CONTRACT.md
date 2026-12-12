@@ -35,8 +35,11 @@ Deploy: `root@10.0.10.73:/root/compose/bt`, port **6645**, public URL `https://b
   deletes the saved file — an in-flight download aborts within ~2 s (hook checks `_unwanted`). The downloader runs a
   `purge_unwanted` sweep every iteration (even while paused/disabled/backoff) as the safety net. Pinned
   ("Save offline") copies are never removed automatically, and a copy with a file request in the last 10 min is left
-  for a later sweep (someone may be streaming it). Evicted rows are not re-queued automatically (manual "Save offline"
-  queues them again; the video streams otherwise).
+  for a later sweep (someone may be streaming it). A copy whose last list is deleted goes the same way:
+  `DELETE /api/categories/{id}` frees the files of the finished copies no other list holds (a background task after
+  the response) and the sweep applies the same rule, so copies left behind by an older server or by a removed profile
+  are cleaned up too — a copy another list still holds, a pinned save and a copy being streamed stay. Evicted rows are
+  not re-queued automatically (manual "Save offline" queues them again; the video streams otherwise).
 - **Hover previews**: hovering any video thumbnail (cards, candidate drawer, agent activity/verdicts,
   status pill, stats explorer, storage list, up-next, home hero) silently autoplays a muted, looping
   preview: the local copy when saved offline, otherwise DASH at ≤540p through the same proxy as the
@@ -168,7 +171,8 @@ User request: download the videos the AI selects and play them locally.
   categories, until `cache.max_gb` (default 500). Manual "Save offline" on any video (`pinned`). Eviction when over cap: LRU among
   non-pinned, preferring videos finished by every profile that watched them, then dismissed/rejected ones, then oldest last_played.
   Dismiss/dislike → eligible for eviction; dislike-rejected and finished-watched videos are evicted at once (see "Downloads follow
-  verdicts" above), not only under cap pressure. Deleting a category doesn't delete files immediately; eviction handles it.
+  verdicts" above), not only under cap pressure. Deleting a category frees the finished copies no other list holds
+  (at once, with the sweep as the safety net); a video another list still holds keeps its copy.
 - Format: single merged MP4, H.264 (avc1) + AAC, ≤ `cache.max_height` (default 1080), via yt-dlp
   `bv*[vcodec^=avc1][height<=H]+ba[acodec^=mp4a]/b[ext=mp4]` with ffmpeg merge, `--merge-output-format mp4`, faststart
   (`-movflags +faststart` postprocessor args). ffmpeg added to the image. PO token + cookies same as ytdl.py.

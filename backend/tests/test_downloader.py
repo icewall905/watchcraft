@@ -7,7 +7,7 @@ from datetime import timedelta
 from pathlib import Path
 
 import pytest
-from sqlmodel import delete, select
+from sqlmodel import delete, func, select
 
 from bt import ytdl
 from bt.config import MEDIA_DIR
@@ -221,6 +221,82 @@ def test_purge_unwanted_rejected_and_watched():
         s.add(d)
         s.commit()
         assert svc.purge_unwanted(s) == 100
+
+
+def test_deleting_a_playlist_drops_the_copies_only_it_held():
+    """A local copy follows its lists: deleting the only playlist that holds a video frees its file at once,
+    while a copy another list still holds, a pinned save and a copy being streamed stay."""
+    from fastapi.testclient import TestClient
+
+    from bt.main import app
+    with session() as s:
+        prof = s.exec(select(Profile)).first().id
+    with TestClient(app) as c:
+        keep = c.post("/api/categories", json={"name": "kept", "brief": "b"}).json()
+        gone = c.post("/api/categories", json={"name": "deleted", "brief": "b"}).json()
+        with session() as s:
+            _cand(s, s.get(Category, keep["id"]), IDS[0])  # also on the playlist that goes
+            _cand(s, s.get(Category, gone["id"]), IDS[0])
+            _done(s, IDS[0], 100)
+            _cand(s, s.get(Category, gone["id"]), IDS[1])  # only on the deleted playlist
+            _done(s, IDS[1], 100)
+            _cand(s, s.get(Category, gone["id"]), IDS[2])  # pinned: a manual save outlives its playlist
+            _done(s, IDS[2], 100, pinned=True)
+            _cand(s, s.get(Category, gone["id"]), IDS[3])  # possibly streaming right now
+            _done(s, IDS[3], 100, played_ago=0.001)
+            s.commit()
+        assert c.delete(f"/api/categories/{gone['id']}").json()["ok"]
+        with session() as s:
+            st = {d.video_id: d.status for d in s.exec(select(Download)).all()}
+        assert st[IDS[1]] == "evicted"
+        assert st[IDS[0]] == st[IDS[2]] == st[IDS[3]] == "done"
+        assert not (MEDIA_DIR / svc.rel_path(IDS[1])).exists()
+        assert (MEDIA_DIR / svc.rel_path(IDS[0])).exists()
+    # The sweep frees what the delete could not: a copy left behind by an older server, or by a profile
+    # whose lists were removed in bulk. Music lives offline whatever its lists say.
+    with session() as s:
+        _done(s, IDS[4], 100)  # on no list at all
+        s.add(MusicFavorite(profile_id=prof, kind="track", ref=IDS[5]))
+        _done(s, IDS[5], 100)
+        s.commit()
+        assert svc.purge_unwanted(s) == 100
+        assert s.get(Download, IDS[4]).status == "evicted"
+        assert s.get(Download, IDS[5]).status == "done"
+        # once the play window lapses, the streaming copy of the deleted playlist goes too
+        d = s.get(Download, IDS[3])
+        d.last_played_at = now() - timedelta(seconds=svc.ACTIVE_PLAY_S + 1)
+        s.add(d)
+        s.commit()
+        assert svc.purge_unwanted(s) == 100
+        assert s.get(Download, IDS[3]).status == "evicted"
+
+
+def test_a_big_sweep_is_one_activity_line_instead_of_hundreds():
+    """The first sweep after a big playlist or a removed profile can drop hundreds of copies, so the
+    activity feed gets one summary line there instead of one event per file. A small batch keeps them."""
+    from bt.models import AgentEvent
+
+    def download_events(after):
+        with session() as s:
+            return s.exec(select(AgentEvent).where(AgentEvent.kind == "download",
+                                                   AgentEvent.id > after)).all()
+
+    with session() as s:
+        mark = s.exec(select(func.max(AgentEvent.id))).one() or 0
+        for vid in (f"vid{i:08d}" for i in range(12)):
+            _done(s, vid, 10)  # on no list at all
+        s.commit()
+        assert svc.purge_unwanted(s) == 120
+    events = download_events(mark)
+    assert len(events) == 1 and "12 saved copies" in events[0].message
+    with session() as s:
+        mark = s.exec(select(func.max(AgentEvent.id))).one() or 0
+        _done(s, "vid00000020", 10)
+        _done(s, "vid00000021", 10)
+        s.commit()
+        assert svc.purge_unwanted(s) == 20
+    events = download_events(mark)
+    assert len(events) == 2 and all("Evicted" in e.message for e in events)
 
 
 def test_sync_queue_skips_watched():
