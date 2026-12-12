@@ -754,7 +754,7 @@ public final class MainActivity extends ComponentActivity {
     private void goBack() {
         if (customView != null) { exitFullscreen(); return; }
         if (menu != null && menu.isShowing()) { menu.dismiss(); return; }
-        if (shell == null || shell.getParent() == null) { if (hasConnected) showService(null); else finish(); return; }
+        if (shell == null || shell.getParent() == null) { if (hasConnected) showService(null); else if (!isHomeApp()) finish(); return; }
         if (web != null && pageReady && !loadingFailed && ServerAddress.sameOrigin(server, web.getUrl())) {
             // An open article or dialog closes first, leaving the list underneath where it was.
             web.evaluateJavascript("(()=>typeof window.watchcraftBack==='function'&&window.watchcraftBack()===true)()",
@@ -763,7 +763,13 @@ public final class MainActivity extends ComponentActivity {
     }
     private void historyBack() {
         if (web != null && web.canGoBack()) { clearError(); web.goBack(); }
-        else if (!currentPath.equals(landing())) navigate(landing()); else finish();
+        else if (!currentPath.equals(landing())) navigate(landing());
+        else if (!isHomeApp()) finish();
+    }
+    /** Launched as the home screen, Back must not close us: the system would only restart us from scratch. */
+    private boolean isHomeApp() {
+        Intent intent = getIntent();
+        return intent != null && intent.hasCategory(Intent.CATEGORY_HOME);
     }
     @Override public void onConfigurationChanged(Configuration c) { super.onConfigurationChanged(c); root.requestApplyInsets(); }
     @Override protected void onSaveInstanceState(Bundle state) {
