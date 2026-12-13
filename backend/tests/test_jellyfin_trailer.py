@@ -16,6 +16,8 @@ def cache(monkeypatch, tmp_path):
     """Point the cache at a temp dir, enable the downloads, and leave each test an empty queue."""
     monkeypatch.setattr(trailer, 'MEDIA_DIR', tmp_path)
     monkeypatch.setenv('BT_TRAILERS', '1')
+    # In-process downloads: a spawned child would not see the tests' fake ytdl.download.
+    monkeypatch.setattr(trailer, '_fetch', trailer._fetch_inline)
     with trailer._lock:
         trailer._jobs.clear()
     drain()
@@ -125,3 +127,58 @@ def test_pruning_drops_stale_staging_dirs(cache):
     trailer._prune()
 
     assert not old.exists() and fresh.exists()
+
+
+class _ListQueue:
+    def __init__(self):
+        self.items = []
+
+    def put(self, item):
+        self.items.append(item)
+
+
+def test_the_download_process_runs_niced_rate_capped_and_reports_progress(monkeypatch, tmp_path):
+    seen = {}
+    monkeypatch.setattr(os, 'nice', lambda n: seen.setdefault('nice', n))
+
+    def fake_download(video_id, workdir, max_height=1080, rate_limit=0, hook=None, origin='worker'):
+        seen.update(rate_limit=rate_limit, origin=origin)
+        for done in (0, 1, 2, 50, 100):  # 1% steps are reported, sub-percent jitter is not
+            hook({'status': 'downloading', 'total_bytes': 200, 'downloaded_bytes': done})
+        return {'path': str(tmp_path / f'{video_id}.mp4')}
+
+    monkeypatch.setattr(ytdl, 'download', fake_download)
+    out = _ListQueue()
+    trailer._child_main(VID, str(tmp_path), 1234, out)
+
+    assert seen == {'nice': trailer.CHILD_NICE, 'rate_limit': 1234, 'origin': 'jellyfin-trailer'}
+    assert out.items == [('progress', 0.0), ('progress', 0.01), ('progress', 0.25), ('progress', 0.5),
+                         ('done', str(tmp_path / f'{VID}.mp4'))]
+
+
+def test_a_failure_in_the_download_process_comes_back_as_a_message(monkeypatch, tmp_path):
+    monkeypatch.setattr(os, 'nice', lambda n: 0)
+    monkeypatch.setattr(ytdl, 'download', lambda *a, **kw: (_ for _ in ()).throw(ytdl.YtBlocked('HTTP Error 429')))
+    out = _ListQueue()
+    trailer._child_main(VID, str(tmp_path), 0, out)
+    assert out.items == [('error', 'HTTP Error 429')]
+
+
+def _child_ok(video_id, stage, rate_limit, out):
+    out.put(('progress', 0.5))
+    out.put(('done', f'{stage}/{video_id}.mp4'))
+
+
+def _child_dies(video_id, stage, rate_limit, out):
+    os._exit(3)
+
+
+def test_a_real_child_process_hands_back_progress_and_the_path(tmp_path):
+    seen = []
+    assert trailer._fetch_in_child(VID, str(tmp_path), seen.append, target=_child_ok) == f'{tmp_path}/{VID}.mp4'
+    assert seen == [0.5]
+
+
+def test_a_child_that_dies_is_an_error_not_a_hang(tmp_path):
+    with pytest.raises(RuntimeError, match='exit 3'):
+        trailer._fetch_in_child(VID, str(tmp_path), lambda p: None, target=_child_dies)
