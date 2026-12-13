@@ -1,5 +1,6 @@
 name: Tests
-# The whole backend suite and the frontend type check, on every push and pull request.
+# The whole backend suite and the frontend type check, on every push and pull request. The Android unit tests and
+# lint run too, but only when something under android/ moved: the `changes` job decides, the `android` job follows.
 on:
   push:
     branches: ['**']  # not tags
@@ -48,3 +49,68 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run check
+
+  # GitHub only takes paths: on the triggers, which would also filter the backend and frontend jobs, so the Android
+  # decision is made here: diff what the push added (or what the PR changes) against android/ and skip the Android job
+  # when nothing there moved; a manual dispatch always runs it. Situations it cannot answer (unknown event, missing
+  # base commit, new branch) run the tests too, so the failure mode is a wasted job, never a silently skipped one.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      android: ${{ steps.android.outputs.changed }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: android
+        shell: bash
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          case "$EVENT" in
+            push) base="$BEFORE"; spec="$BEFORE..HEAD" ;;              # the commits this push added
+            pull_request) base="$BASE_SHA"; spec="$BASE_SHA...HEAD" ;;  # this PR only, not what its base picked up since
+            *) base=''; spec='' ;;
+          esac
+          changed=true
+          if [[ -z "$base" || "$base" =~ ^0+$ ]]; then
+            echo "Event '$EVENT' gives no commit to compare against: running the Android job."
+          elif ! git cat-file -e "$base^{commit}" 2>/dev/null; then
+            echo "Commit $base is not in this checkout: running the Android job."
+          elif git diff --quiet "$spec" -- android/; then
+            echo "Nothing under android/ changed in $spec: skipping the Android job."
+            changed=false
+          else
+            echo "android/ changed in $spec: running the Android job."
+          fi
+          echo "changed=$changed" >> "$GITHUB_OUTPUT"
+
+  android:
+    needs: changes
+    if: needs.changes.outputs.android == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Set up Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install Android build platform
+        run: sdkmanager "platforms;android-37.0" "build-tools;36.0.0"
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '9.6.1'
+      # A test or lint failure fails the job (lint has abortOnError = true in app/build.gradle.kts).
+      - run: android/gradlew -p android :app:testDebugUnitTest :app:lintDebug
