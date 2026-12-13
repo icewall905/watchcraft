@@ -52,6 +52,10 @@ internal val Context.settingsDataStore: DataStore<Preferences> by preferencesDat
  * reads its in-memory answer. The page's reader is attached by the shell (`ActiveProfile.attach`), because the
  * WebView outlives this container's reach — see [rememberPageProfile] for the remembering half.
  *
+ * The same object carries the *display* key (`ActiveProfile.profileKey`) that the activity collects for
+ * `HubContent`: which profile the screens belong to — a different question from which header to send, and one that
+ * must never be stamped on a request.
+ *
  * Constructing the container does no disk work: DataStore opens its file on the first read inside
  * [appScope], and the legacy preferences are opened inside [settingsReady].
  */

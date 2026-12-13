@@ -69,11 +69,12 @@ import kotlinx.coroutines.launch
  *   collects `container.server` and `container.repositories`, waits for them once when a server is saved, and
  *   hands the result to the shell as [HubContent] — the home screen's two repositories, the profile, and the watch
  *   screen's `WatchDeps`.
- * - **Who is watching.** The screens are built on `container.activeProfile`: this activity feeds them that
- *   session's profile (`activeProfileId`, not the DataStore value, so a profile switched in the page reshapes the
- *   home instead of leaving it cached under the old key) and installs the app's one `401` listener
- *   ([ApiResult.onUnauthorized]), which marks that session gone. The shell's `HubAuthGate` turns "no profile yet"
- *   and "session gone" into the web's `/welcome`, where this build signs in and picks a profile.
+ * - **Who is watching.** The screens are built on `container.activeProfile`: this activity feeds them the display
+ *   key (`profileKey`, so a profile switched in the page reshapes the home instead of leaving it cached under the
+ *   old key), hands the page's reader its WebView, and installs the app's one `401` listener
+ *   ([ApiResult.onUnauthorized]), which marks that session gone. The shell's `HubAuthGate` turns "session gone"
+ *   and "open mode with no known profile" into the page's own login/picker, which is what the web renders on `/`
+ *   for a viewer who cannot be served.
  * - **The menus (N-11).** One `HubMenuController` and one `HubNavigator` per shell: the navigator is passed to
  *   `HubShell`, which binds it to its own `NavHostController`, and this activity reads `navigator.location` back
  *   for the sheets. The header's "More" opens *page options*, the last tab's opens *Your Hub*, and the "/" slot
@@ -223,21 +224,23 @@ private fun HubActivityContent(
     val handle = remember { WebFallbackHandle() }
 
     // Open mode has no profile cookie, so the page's own bt.profile is the answer; attached before the page
-    // exists on purpose, because the reader looks the WebView up on each read.
+    // exists on purpose, because the reader looks the WebView up on each read. Detached by identity: a dispose
+    // from a composition that has already been replaced must not clear the reader the new one installed.
     DisposableEffect(handle) {
-        container.activeProfile.attach(WebViewProfileHint { handle.webView() })
-        onDispose { container.activeProfile.attach(null) }
+        val installed = container.activeProfile.attach(WebViewProfileHint { handle.webView() })
+        onDispose { container.activeProfile.detach(installed) }
     }
     val surface = rememberWebSurface(server = server, nativeScreens = known.nativeScreens, handle = handle)
 
     // What the native destinations read: the container's repositories, the profile the feed is shaped for, and the
     // player's dependencies. Rebuilt when the client or the profile changes, and never held across a server change.
     //
-    // The profile is the *session's*, not the settings': the container's `ActiveProfile` reads the WebView's
-    // `wc_profile_<account>` cookie (with the DataStore value as its fallback), and collecting it here is what makes
-    // a profile switched in the page rebuild `HubContent` — and with it the home view model, which is keyed on this
-    // id — so an already-open home refetches for the new profile instead of keeping the old rows under the old key.
-    val profileId by container.activeProfile.activeProfileId.collectAsState()
+    // The screens are keyed on `profileKey`, never on the header value: `activeProfileId` is deliberately `null` in
+    // accounts mode (the server resolves the profile itself), while the home view model and the feed cache still
+    // need to know *whose* rows these are. `profileKey` is that answer — the page's choice in open mode,
+    // `wc_profile_<active account>` in accounts mode — and it is display-only, never stamped on a request.
+    // Collecting it is what rebuilds `HubContent`, and with it the home view model, after a switch in the page.
+    val profileId by container.activeProfile.profileKey.collectAsState()
     val content = remember(wired, profileId) {
         wired?.let { live ->
             HubContent(

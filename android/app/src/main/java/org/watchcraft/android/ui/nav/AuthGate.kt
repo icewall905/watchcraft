@@ -80,7 +80,9 @@ object AuthGate {
      * @param route the route on top of the back stack, or `null` when it is not one of ours.
      * @param signedIn whether the WebView holds a session ([ActiveProfile.signedIn]) — i.e. accounts mode.
      * @param profileId the value `X-Profile-Id` would carry ([ActiveProfile.activeProfileId]); always `null` in
-     *   accounts mode, where the server resolves the profile itself.
+     *   accounts mode, where the server resolves the profile itself. Deliberately *not*
+     *   [ActiveProfile.profileKey]: that one names the profile the screens belong to and is set in accounts mode too,
+     *   and gating on it would refuse a session over a cookie the client cannot validate.
      * @param unauthorized whether a call has come back `401` since the cookies last changed
      *   ([ActiveProfile.unauthorized]).
      */

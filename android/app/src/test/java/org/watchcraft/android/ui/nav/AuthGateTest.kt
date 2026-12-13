@@ -4,6 +4,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.test.runTest
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Test
 import org.watchcraft.android.data.ActiveProfile
 import org.watchcraft.android.data.PageProfileHint
@@ -91,7 +92,13 @@ class AuthGateTest {
         // The app sends no `X-Profile-Id` here: `backend/bt/access.py:58-66` resolves it from the same cookies.
         signIn("acct1")
         cookie("wc_profile_acct1", "7")
+
         assertEquals(AuthVerdict.Allow, verdict(Route.Home))
+
+        // The two jobs stay split: nothing to stamp on a request (so no `404 profile not found` can come back), and
+        // still a profile to key the screens on (so a switch in the page refetches the rows).
+        assertNull(profile.activeProfileId.value)
+        assertEquals(7L, profile.profileKey.value)
     }
 
     @Test
@@ -102,8 +109,15 @@ class AuthGateTest {
         signIn("ada")
         signIn("bo")
         cookie("wc_active", "carol")
+        cookie("wc_profile_ada", "3")
+        cookie("wc_profile_bo", "9")
 
         assertEquals(AuthVerdict.Allow, verdict(Route.Home))
+
+        // Same split, checked where it used to collapse: no header value, but a display key all the same. If
+        // `activeProfileId` ever carries a profile in accounts mode again, this assertion fails.
+        assertNull(profile.activeProfileId.value)
+        assertEquals(3L, profile.profileKey.value)
     }
 
     @Test

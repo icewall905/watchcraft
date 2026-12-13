@@ -2,6 +2,8 @@ package org.watchcraft.android.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
@@ -53,30 +55,49 @@ class ActiveProfileTest {
     // ---- accounts mode: the server's answer, so no header from here -----------------------------------
 
     @Test
-    fun `an account signed in sends no profile header`() = runTest {
+    fun `an account signed in sends no profile header but does key the screens`() = runTest {
+        // The split this class exists for: the header stays empty (the server resolves it), and the display key is
+        // the profile the page picked, so the home view model and the feed cache are per profile.
         signIn("acct1")
         cookie("wc_profile_acct1", "7")
 
         val profile = profile().bind("https://hub.example", null)
 
         assertNull(profile.activeProfileId.value)
+        assertEquals(7L, profile.profileKey.value)
         assertTrue(profile.signedIn.value)
     }
 
     @Test
-    fun `two sessions and an unknown active cookie still send no header`() = runTest {
-        // The case the reviewer caught: `accounts.resolve` falls back to the first live session
-        // (`backend/bt/accounts.py:149-161`), so the server serves happily; the app must not invent an id here and
-        // must not send the viewer to the page either (that is `AuthGateTest`'s half of this case).
+    fun `the active account decides which profile key the screens get`() = runTest {
         signIn("ada")
         signIn("bo")
-        cookie("wc_active", "carol")
+        cookie("wc_profile_ada", "3")
+        cookie("wc_profile_bo", "9")
+        cookie("wc_active", "bo")
 
         val profile = profile().bind("https://hub.example", null)
 
         assertNull(profile.activeProfileId.value)
-        assertTrue(profile.signedIn.value)
+        assertEquals(9L, profile.profileKey.value)
     }
+
+    @Test
+    fun `an unknown active cookie keys by the first session, as the server would`() = runTest {
+        // `accounts.resolve` (`backend/bt/accounts.py:149-161`) falls through to the first live session in jar
+        // order; the client cannot check validity, so it mirrors the order — for a cache key, which is all this is.
+        signIn("ada")
+        signIn("bo")
+        cookie("wc_active", "carol")
+        cookie("wc_profile_ada", "3")
+        cookie("wc_profile_bo", "9")
+
+        val profile = profile().bind("https://hub.example", null)
+
+        assertNull(profile.activeProfileId.value)
+        assertEquals(3L, profile.profileKey.value)
+    }
+
 
     @Test
     fun `the page's hint is not consulted in accounts mode`() = runTest {
@@ -87,6 +108,7 @@ class ActiveProfileTest {
 
         assertEquals(0, hint.reads)
         assertNull(profile.activeProfileId.value)
+        assertNull(profile.profileKey.value)
         assertNull(profile.pageProfile.value)
     }
 
@@ -113,12 +135,13 @@ class ActiveProfileTest {
     }
 
     @Test
-    fun `open mode sends the profile the page stores`() = runTest {
+    fun `open mode sends the profile the page stores, and keys on the same value`() = runTest {
         hint.value = 5
 
         val profile = profile().bind("https://hub.example", null)
 
         assertEquals(5L, profile.activeProfileId.value)
+        assertEquals(5L, profile.profileKey.value)
         assertEquals(5L, profile.pageProfile.value)
         assertFalse(profile.signedIn.value)
     }
@@ -181,6 +204,43 @@ class ActiveProfileTest {
 
         assertEquals(11L, profile.activeProfileId.value)
         assertFalse(profile.signedIn.value)
+    }
+
+    // ---- attaching a page, from two compositions ----------------------------------------------------
+
+    @Test
+    fun `a stale dispose does not clear the reader a newer composition installed`() = runTest {
+        // Two `DisposableEffect`s can overlap when an activity is re-created: the old one's dispose arrives after the
+        // new one attached. Clearing unconditionally would leave open mode with no hint and strand the viewer on the
+        // page; detaching by identity makes the old dispose a no-op.
+        val profile = ActiveProfile(store, Dispatchers.Unconfined)
+        val current = FakeHint(value = 5)
+        val stale = FakeHint(value = 9)
+
+        profile.attach(stale)
+        val installed = profile.attach(current)
+        profile.detach(stale)
+
+        assertEquals(5L, profile.bind("https://hub.example", null).activeProfileId.value)
+        assertEquals("the installed reader is still the one in use", 5L, profile.refresh())
+
+        profile.detach(installed)
+        assertNull(profile.refresh())
+    }
+
+    @Test
+    fun `a page that never answers does not stall the refresh`() = runTest {
+        // `evaluateJavascript` drops its callback when the view is destroyed or the renderer is gone; without a
+        // budget the gate would keep stale values for the life of the process.
+        val silent = PageProfileHint { awaitCancellation() }
+        val profile = ActiveProfile(store, StandardTestDispatcher(testScheduler))
+        profile.attach(silent)
+
+        profile.bind("https://hub.example", rememberedProfileId = 12)
+
+        // It returned instead of hanging, and answered with what the device remembered.
+        assertEquals(12L, profile.activeProfileId.value)
+        assertNull(profile.pageProfile.value)
     }
 
     // ---- 401 ----------------------------------------------------------------------------------------

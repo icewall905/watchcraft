@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.watchcraft.android.net.CookieStore
@@ -30,7 +31,8 @@ import org.watchcraft.android.net.CookieStore
  * cannot tell a live session from a revoked one, so a wrong id is a `404 profile not found` the user can see —
  * the dead end this class exists to avoid — while the right one can only ever repeat what the server already
  * says. The page's choice and the native requests therefore agree by construction, because they are the same
- * two cookies.
+ * two cookies. What this class *does* read from them is which profile the screens belong to, and only as the
+ * display key described under "Two answers" below: never as a header.
  *
  * ### Open mode — the page's `localStorage`, read through the WebView
  *
@@ -55,6 +57,23 @@ import org.watchcraft.android.net.CookieStore
  * the page read is a `WebView` round trip. The interceptor never calls it: `OkHttp` asks [current] for every
  * request, and that is an in-memory read. The shell refreshes when a native route gains focus and when the app
  * comes back to the foreground, so a choice made in the page is what the next screen and the next request use.
+ *
+ * ### Two answers, two jobs — never one flow for both
+ *
+ * [activeProfileId] is the **header** value and nothing else. [profileKey] is the **display** value: the home
+ * view model's key and the feed cache's key, so a profile switch in the page refetches the rows instead of
+ * repainting the previous profile's. The two coincide in open mode; in accounts mode the header stays `null` while
+ * the display key is the profile the page's cookie names ([Cookies.keyProfile]), because that is what the rows on
+ * screen will be shaped by. **`profileKey` must never be stamped on a request** — it is resolved from cookies this
+ * client cannot validate, and a header carrying it is the `404 profile not found` this class stopped sending.
+ *
+ * Two known imperfections, both display-side only:
+ *
+ * - The first launch of a household whose page has never run under 0.2.0 shows the page once, while it writes
+ *   `bt.profile`; every launch after that knows the choice. That bounce is deliberate — the alternative is
+ *   guessing a profile.
+ * - Within one generation of cookies, [profileKey] can lag a switch made elsewhere until the next [refresh]. It
+ *   keys a cache; it never reaches a request, so the cost of lagging is one repaint, not a wrong answer.
  *
  * ### The one-shot refusal
  *
@@ -81,6 +100,22 @@ class ActiveProfile(
      * which profile is showing. A [StateFlow], so the shell and the screens follow a switch without polling.
      */
     val activeProfileId: StateFlow<Long?> = _activeProfileId.asStateFlow()
+
+    private val _profileKey = MutableStateFlow<Long?>(null)
+
+    /**
+     * Which profile the **screens** belong to, for display and cache keying only: the home view model's key and
+     * `FeedRepository`'s home-cache key (`"home|<key>|<base url>"`). It resolves the page's choice in open mode and
+     * `wc_profile_<active account>` in accounts mode, i.e. the profile the rows on screen will be shaped by.
+     *
+     * **Never stamp this on a request.** It is derived from cookies the client cannot validate (a session can be
+     * revoked elsewhere), which is exactly why the header value is [activeProfileId] and is `null` in accounts
+     * mode; sending this one instead would bring back `404 profile not found`.
+     *
+     * It can also lag a switch made in another tab until the next [refresh] — a stale cache key costs one repaint,
+     * not a wrong answer, because the requests carry no profile at all in this mode.
+     */
+    val profileKey: StateFlow<Long?> = _profileKey.asStateFlow()
 
     private val _signedIn = MutableStateFlow(false)
 
@@ -122,15 +157,32 @@ class ActiveProfile(
     private var rejectedAt: String? = null
 
     /**
-     * Hands this object the retained page's `localStorage` reader, or `null` when the shell has no page (any more).
+     * Hands this object the retained page's `localStorage` reader, or `null` when there is none — and answers what
+     * was installed, which is the token [detach] takes.
      *
      * Called once by the shell, with a reader that looks the page up per read: a page created later — the WebView
      * is built lazily, on the first web route — is picked up without another call. Until then the reader answers
      * `null`, which is [PageProfileHint.None]'s answer too: open mode simply has no hint, and the gate treats
      * that as "show the page", never as "guess a profile".
      */
-    fun attach(hint: PageProfileHint?) {
-        this.hint = hint ?: PageProfileHint.None
+    @Synchronized
+    fun attach(hint: PageProfileHint?): PageProfileHint {
+        val installed = hint ?: PageProfileHint.None
+        this.hint = installed
+        return installed
+    }
+
+    /**
+     * Removes [installed], but only if it is still the reader in use.
+     *
+     * A composition's dispose can arrive after a newer composition has already attached its reader (a
+     * `DisposableEffect` on a re-created activity, a second shell): clearing unconditionally would leave open mode
+     * with no hint and, on a device that remembers nothing, strand the viewer on the page. Detaching by identity
+     * makes a stale dispose a no-op.
+     */
+    @Synchronized
+    fun detach(installed: PageProfileHint) {
+        if (hint === installed) hint = PageProfileHint.None
     }
 
     /**
@@ -164,16 +216,19 @@ class ActiveProfile(
             _unauthorized.value = false
             rejectedAt = null
         }
-        val signedIn = sessionsOf(header).isNotEmpty()
-        _signedIn.value = signedIn
-        // Accounts mode: the server resolves the profile from these same cookies, so the client sends nothing.
+        val jar = jarOf(header)
+        _signedIn.value = jar.signedIn
         // Open mode: the page's own answer, else what this device remembered from the last time the page answered.
         // With no server there is no page to ask either, so nothing is read at all.
-        val fromPage = if (signedIn || origin == null) null else pageHint()
-        val resolved = if (signedIn) null else fromPage ?: remembered
+        val fromPage = if (jar.signedIn || origin == null) null else pageHint()
+        val openMode = fromPage ?: remembered
         _pageProfile.value = fromPage
-        _activeProfileId.value = resolved
-        resolved
+        // The header: the page's choice in open mode, nothing at all in accounts mode — the server resolves it from
+        // these same cookies (`backend/bt/access.py:58-66`), and a client copy could only be a duplicate or a 404.
+        _activeProfileId.value = if (jar.signedIn) null else openMode
+        // The display key: whatever profile the rows will belong to, in both modes. Never sent (see [profileKey]).
+        _profileKey.value = if (jar.signedIn) jar.keyProfile else openMode
+        _activeProfileId.value
     }
 
     /** The header value to send *without* reading anything: the in-memory answer, for `OkHttp`'s threads. */
@@ -189,8 +244,15 @@ class ActiveProfile(
         _unauthorized.value = true
     }
 
+    /**
+     * The page's answer, or `null` within [HINT_TIMEOUT_MILLIS].
+     *
+     * The timeout is not decoration: `evaluateJavascript`'s callback never arrives when the view is destroyed or its
+     * renderer is gone (`onRenderProcessGone`), and a refresh that never returns leaves the gate with stale values
+     * for as long as the app lives. A 1.5 s budget is a JavaScript `localStorage` read on the oldest TV we support.
+     */
     private suspend fun pageHint(): Long? = try {
-        hint.read()
+        withTimeoutOrNull(HINT_TIMEOUT_MILLIS) { hint.read() }
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (failed: Exception) {
@@ -203,26 +265,68 @@ class ActiveProfile(
 }
 
 /**
- * The accounts this device holds a session cookie for, from one request `Cookie` header
- * (`"wc_s_a=tok; wc_active=a"` → `{a}`).
+ * One request `Cookie` header, split into the two things this class needs and nothing else
+ * (`"wc_s_a=tok; wc_active=a; wc_profile_a=7"`).
  *
- * Only the session cookies are parsed at all, because they are the only ones this class still needs: they answer
- * "accounts mode or not", which decides whether `X-Profile-Id` is the page's business (open mode) or the
- * server's (accounts mode, `backend/bt/access.py:58-66`). `wc_active` and `wc_profile_<account>` are read by the
- * server, from the same jar, and deliberately not mirrored here.
+ * @property sessions the public ids of the accounts with a non-empty `wc_s_<public id>` — cookie *presence*, the
+ *   only thing the client can honestly say about a session.
+ * @property active the `wc_active` value, when the cookie is there and not empty.
+ * @property profiles account public id → profile id, from `wc_profile_<public id>`: **display only**, for
+ *   [profileKey]. The header path never reads it.
  *
- * A malformed pair and an empty value are dropped rather than guessed at.
+ * A malformed pair, an empty value and a profile id that is not a number are dropped rather than guessed at.
  */
-private fun sessionsOf(header: String?): Set<String> = header.orEmpty()
-    .split(';')
-    .mapNotNull { pair ->
+private data class Cookies(
+    val sessions: Set<String>,
+    val active: String?,
+    val profiles: Map<String, Long>,
+) {
+    val signedIn: Boolean get() = sessions.isNotEmpty()
+
+    /**
+     * The account whose profile the screen belongs to: `wc_active` when it names a session here, else the first
+     * session in jar order. That mirrors `accounts.resolve`'s *choice* (`backend/bt/accounts.py:149-161`) as
+     * closely as a client can — it cannot tell a live session from a revoked one — which is why this only ever
+     * keys a cache.
+     */
+    val keyAccount: String? get() = active?.takeIf(sessions::contains) ?: sessions.firstOrNull()
+
+    /** The profile the page picked for [keyAccount], when it picked one. Sent nowhere: see [profileKey]. */
+    val keyProfile: Long? get() = keyAccount?.let(profiles::get)
+}
+
+private fun jarOf(header: String?): Cookies {
+    val pairs = header.orEmpty().split(';').mapNotNull { pair ->
         val trimmed = pair.trim()
         val name = trimmed.substringBefore('=', missingDelimiterValue = "")
-        if (!name.startsWith(SESSION_COOKIE)) return@mapNotNull null
-        val account = name.removePrefix(SESSION_COOKIE)
-        account.takeIf { it.isNotEmpty() && trimmed.substringAfter('=').isNotEmpty() }
+        if (name.isEmpty()) return@mapNotNull null
+        name to trimmed.substringAfter('=')
     }
-    .toSet()
+    val active = pairs.lastOrNull { it.first == ACTIVE_COOKIE }?.second?.ifEmpty { null }
+    val sessions = pairs
+        .filter { it.first.startsWith(SESSION_COOKIE) && it.second.isNotEmpty() }
+        .map { it.first.removePrefix(SESSION_COOKIE) }
+        .filter { it.isNotEmpty() }
+        .toSet()
+    val profiles = pairs
+        .filter { it.first.startsWith(PROFILE_COOKIE) }
+        .mapNotNull { (name, value) ->
+            val account = name.removePrefix(PROFILE_COOKIE)
+            val profile = value.toLongOrNull()
+            if (account.isEmpty() || profile == null) null else account to profile
+        }
+        .toMap()
+    return Cookies(sessions, active, profiles)
+}
 
 /** `SESSION_COOKIE` in `backend/bt/accounts.py:27`: one httponly session per signed-in account. */
 private const val SESSION_COOKIE = "wc_s_"
+
+/** `ACTIVE_COOKIE` in `backend/bt/accounts.py:28`: the account the page is acting as. */
+private const val ACTIVE_COOKIE = "wc_active"
+
+/** `PROFILE_COOKIE` in `backend/bt/accounts.py:29`: the profile the page picked, for header-less requests. */
+private const val PROFILE_COOKIE = "wc_profile_"
+
+/** How long the page gets to answer a `localStorage` read before the refresh treats it as "no hint". */
+private const val HINT_TIMEOUT_MILLIS = 1_500L
