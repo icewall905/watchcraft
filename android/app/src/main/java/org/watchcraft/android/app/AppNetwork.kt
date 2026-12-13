@@ -8,6 +8,7 @@ import okhttp3.Call
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import org.watchcraft.android.BuildConfig
+import org.watchcraft.android.data.ActiveProfile
 import org.watchcraft.android.net.HubApi
 import org.watchcraft.android.net.HubHttpClient
 import org.watchcraft.android.net.HubHttpConfig
@@ -28,10 +29,10 @@ import org.watchcraft.android.net.WebViewCookieStore
  *   (the documented contract of `ui/common`'s `imageLoader` parameter: one cookie jar, one connection pool, one
  *   50 MB disk cache). The client is the auth: `/api/thumb/{id}` is served to the session cookies the WebView
  *   created.
- * - **The profile id is not read from the cookie yet.** `X-Profile-Id` comes from the DataStore value, so a
- *   profile switched inside the WebView is not reflected in native requests until the app is restarted. That is
- *   T-222/N-24's job (`data/ActiveProfile.kt` reads `wc_profile_<account>` through the cookie store); this
- *   object then takes the flow instead of [install]'s value.
+ * - **`X-Profile-Id` is the WebView's answer.** The interceptor reads the [ActiveProfile] the container installs
+ *   ([install]), not a value copied into a field: the profile is the one the web app's `wc_profile_<account>`
+ *   cookie names, so a profile switched inside the WebView is what the next native request carries, with no
+ *   restart. `data/ActiveProfile.kt` owns the cookie reading and the DataStore fallback.
  */
 object AppNetwork {
 
@@ -49,11 +50,11 @@ object AppNetwork {
     private var liveApi: HubApi? = null
 
     /**
-     * The active profile for `X-Profile-Id`, refreshed on every [install]. Read on OkHttp's threads, never from
-     * disk, exactly as `HubHttpConfig.profileId` requires.
+     * Who is watching, as the WebView's cookie names it: [install]'s profile, read on OkHttp's threads from
+     * memory only, exactly as `HubHttpConfig.profileId` requires.
      */
     @Volatile
-    private var profile: Long? = null
+    private var profile: ActiveProfile? = null
 
     /** Stands in before a server is configured: a request without cookies, rather than a crash in Coil. */
     private val unauthenticated: OkHttpClient by lazy { OkHttpClient() }
@@ -73,15 +74,17 @@ object AppNetwork {
     /**
      * Brings the client, its config and its API in line with the saved settings. Idempotent and cheap to call on
      * every settings change: a new saved [origin] builds a new client (a different Hub is a different cookie
-     * scope and base URL), the same one only refreshes [profileId].
+     * scope and base URL), the same one only takes the new [activeProfile].
      *
      * @param origin the canonical saved origin (`https://hub.example`), or `null` when there is none yet.
+     * @param activeProfile who is watching, already bound to this origin and to the DataStore value by the
+     *   container (`ActiveProfile.bind`); its in-memory answer is what every request stamps as `X-Profile-Id`.
      * @return the live client, or `null` when there is no usable server — the caller builds the repositories
      *   over exactly the instance it hands back, so the client and the repositories cannot disagree.
      */
     @Synchronized
-    fun install(context: Context, origin: String?, profileId: Long?): HubHttpClient? {
-        profile = profileId
+    fun install(context: Context, origin: String?, activeProfile: ActiveProfile?): HubHttpClient? {
+        profile = activeProfile
         val current = instance
         if (origin == null) {
             clear()
@@ -96,8 +99,10 @@ object AppNetwork {
             server = url,
             versionName = BuildConfig.VERSION_NAME,
             cookieStore = WebViewCookieStore(),
-            profileId = { profile },
-            // No account id is stored on the device yet; the `wc_active` cookie decides (N-24).
+            profileId = { profile?.current() },
+            // The active account is the `wc_active` cookie the web app writes; `ActiveProfile` follows it to
+            // pick the profile, so an `X-Account` header would only pin a tab's choice from a cookie that is
+            // already the server's first answer (`accounts.resolve`).
             account = { null },
             cacheDir = context.applicationContext.cacheDir,
         )

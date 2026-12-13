@@ -12,6 +12,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import org.watchcraft.android.data.ActiveProfile
+import org.watchcraft.android.net.WebViewCookieStore
 import org.watchcraft.android.player.PlayerSettings
 import org.watchcraft.android.ui.video.WatchDeps
 
@@ -38,12 +40,18 @@ internal val Context.settingsDataStore: DataStore<Preferences> by preferencesDat
  * A repository set therefore never mixes one server's client with another's, and the screens only ever read
  * `container.repositories`: null means "no usable server", which is the setup screen, not an error.
  *
+ * ### Where the profile comes from
+ *
+ * `X-Profile-Id` is [activeProfile]: `wc_profile_<account>` from the WebView's cookie, with
+ * [Settings.activeProfileId] as the fallback, so a profile switched inside the page is what the next native
+ * request carries and a fresh install without a web session still behaves. [wire] binds it to each settings
+ * snapshot and hands the same object to [AppNetwork.install], whose interceptor reads it in memory.
+ *
  * ### What is still somebody else's
  *
- * **N-24 (the profile cookie)** will feed `X-Profile-Id` from `wc_profile_<account>` instead of
- * [Settings.activeProfileId]. The extension point is [AppNetwork.install]'s `profileId` parameter and the
- * `account` lambda it is built with: this container passes the DataStore value and `null`, and N-24 replaces
- * those two arguments (or the collector's source) without touching a screen.
+ * Composing `ui/nav`'s `HubAuthGate` around the shell's screens, and recording a `401` through
+ * [ActiveProfile.markUnauthorized] where `net` maps one: those two lines are what hand a viewer with no profile,
+ * or a lost session, to the web's `/welcome`.
  *
  * Constructing the container does no disk work: DataStore opens its file on the first read inside
  * [appScope], and the legacy preferences are opened inside [settingsReady].
@@ -58,6 +66,14 @@ class AppContainer(context: Context) {
     val deviceClass: DeviceClass = detectDeviceClass(context)
 
     val settings = SettingsStore(context.settingsDataStore)
+
+    /**
+     * Who is watching, as the WebView's cookies say: `wc_profile_<account>`, with the DataStore value as the
+     * fallback. One instance for the process, because two would disagree the moment the web switches a profile —
+     * [wire] binds it to every settings snapshot and [network] stamps its in-memory answer on each request, and
+     * `ui/nav`'s gate reads the same flows.
+     */
+    val activeProfile = ActiveProfile(WebViewCookieStore())
 
     /**
      * The one HTTP stack: the client for the saved server, its config, the API over it and the image loader.
@@ -153,10 +169,13 @@ class AppContainer(context: Context) {
         // `MainActivity.java:130`: the migrated address is written back, so the next launch reads the canonical
         // one. Only a real difference is written — this re-enters here once with nothing left to change.
         setting.stored?.let { migrated -> settings.setServer(migrated) }
-        // N-24's extension point: the profile for `X-Profile-Id` comes from `Settings.activeProfileId` here and
-        // from `wc_profile_<account>` after T-222, which is why `AppNetwork.install` takes it as a value rather
-        // than reading the DataStore itself.
-        val client = network.install(context, setting.origin, value.activeProfileId)
+        // The profile the client stamps as `X-Profile-Id`: the WebView's `wc_profile_<account>` cookie, with the
+        // DataStore value as the fallback, bound to the origin this client is about to be built for.
+        val client = network.install(
+            context,
+            setting.origin,
+            activeProfile.bind(setting.origin, value.activeProfileId),
+        )
         val config = network.config()
         _server.value = setting.origin
         val current = _repositories.value
