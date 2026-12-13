@@ -81,7 +81,7 @@ jobs:
             echo "Event '$EVENT' gives no commit to compare against: running the Android job."
           elif ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             echo "Commit $base is not in this checkout: running the Android job."
-          elif git diff --quiet "$spec" -- android/; then
+          elif git diff --quiet "$spec" -- android/ .github/workflows/tests.yml; then
             echo "Nothing under android/ changed in $spec: skipping the Android job."
             changed=false
           else
@@ -91,7 +91,7 @@ jobs:
 
   android:
     needs: changes
-    if: needs.changes.outputs.android == 'true'
+    if: needs.changes.outputs.android != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
