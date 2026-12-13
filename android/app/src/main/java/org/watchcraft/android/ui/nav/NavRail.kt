@@ -6,6 +6,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -47,6 +48,8 @@ import org.watchcraft.android.ui.theme.HubTheme
  *   focus still wins — the later request is the one the focus system honours.
  * - The item the remote is on is kept in `rememberSaveable`, so a rotation or a process death puts it back
  *   where it was (rule 4 of the plan: "initial focus set").
+ * - "System" is the last item, always present when the shell passes [onOpenSystem]: the remote-only way into
+ *   Android's settings (`ui/menu`'s System sheet).
  * - Focus that has moved into the page is never pulled back here. Restoring focus *inside* a screen is that
  *   screen's job (`focusRestorer`, N-12/N-13); the rail only owns its own column.
  */
@@ -57,10 +60,12 @@ fun HubNavRail(
     onSelect: (HubDestination) -> Unit,
     modifier: Modifier = Modifier,
     onOpenMenu: (() -> Unit)? = null,
+    onOpenSystem: (() -> Unit)? = null,
 ) {
     val moreIndex = destinations.size
     val hasMore = onOpenMenu != null
-    val itemCount = destinations.size + if (hasMore) 1 else 0
+    val systemIndex = moreIndex + if (hasMore) 1 else 0
+    val itemCount = systemIndex + if (onOpenSystem != null) 1 else 0
     val requesters = remember(itemCount) { List(itemCount) { FocusRequester() } }
     // The item the remote should start on: the current page's, or "More" when the page has no slot of its
     // own. Never an index without an item composed — a `FocusRequester` with no node attached throws.
@@ -102,6 +107,19 @@ fun HubNavRail(
                 onClick = onOpenMenu,
                 focusRequester = requesters[moreIndex],
                 onFocused = { lastFocused = moreIndex },
+            )
+        }
+        if (onOpenSystem != null) {
+            // Pinned to the bottom edge: a remote reaches it with a few Downs from anywhere in the rail, and it is
+            // never one of the four customisable slots, so no setting can remove the way out.
+            Spacer(Modifier.weight(1f))
+            RailItem(
+                label = "System",
+                icon = "settings",
+                selected = false,
+                onClick = onOpenSystem,
+                focusRequester = requesters[systemIndex],
+                onFocused = { lastFocused = systemIndex },
             )
         }
     }

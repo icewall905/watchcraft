@@ -148,11 +148,12 @@ class MenuModelTest {
                 ServerOption.CheckUpdates,
                 ServerOption.AndroidSettings,
                 ServerOption.NativeScreens,
+                ServerOption.System,
             ),
             entries.map { it.option },
         )
         assertEquals(
-            listOf("Change server", "Check for updates", "Android settings", "Native screens"),
+            listOf("Change server", "Check for updates", "Android settings", "Native screens", "System"),
             entries.map { it.row.title },
         )
         assertEquals("The Hub 0.2.0", entries[1].row.detail)

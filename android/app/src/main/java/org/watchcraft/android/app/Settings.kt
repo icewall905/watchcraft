@@ -34,6 +34,8 @@ data class Settings(
     val nativeScreens: Boolean = true,
     val landing: String = "/",
     val navSlots: List<String?> = List(NAV_SLOT_COUNT) { null },
+    /** The viewer's override of device detection; [DeviceMode.AUTO] until the System sheet changes it. */
+    val deviceMode: DeviceMode = DeviceMode.AUTO,
 )
 
 /**
@@ -47,6 +49,7 @@ private object Keys {
     val activeProfileId = longPreferencesKey("active_profile_id")
     val nativeScreens = booleanPreferencesKey("native_screens")
     val landing = stringPreferencesKey("landing")
+    val deviceMode = stringPreferencesKey("device_mode")
 
     fun slot(index: Int) = stringPreferencesKey("navigation_slot_$index")
 
@@ -123,6 +126,10 @@ class SettingsStore(private val dataStore: DataStore<Preferences>) {
         dataStore.edit { stored -> stored[Keys.landing] = path }
     }
 
+    suspend fun setDeviceMode(mode: DeviceMode) {
+        dataStore.edit { stored -> stored[Keys.deviceMode] = mode.name }
+    }
+
     suspend fun setNavSlots(slots: List<String?>) {
         dataStore.edit { stored ->
             for (index in 0 until NAV_SLOT_COUNT) {
@@ -150,6 +157,7 @@ private fun Preferences.toSettings(): Settings = Settings(
     nativeScreens = this[Keys.nativeScreens] ?: true,
     landing = this[Keys.landing] ?: "/",
     navSlots = List(NAV_SLOT_COUNT) { index -> this[Keys.slot(index)] },
+    deviceMode = DeviceMode.parse(this[Keys.deviceMode]),
 )
 
 /**

@@ -3,6 +3,7 @@ package org.watchcraft.android.ui.menu
 import org.watchcraft.android.Feature
 import org.watchcraft.android.Navigation
 import org.watchcraft.android.ServerAddress
+import org.watchcraft.android.app.DeviceMode
 import org.watchcraft.android.ui.nav.encode
 import org.watchcraft.android.ui.nav.pathOf
 
@@ -54,6 +55,16 @@ internal object MenuText {
     const val ANDROID_SETTINGS_DETAIL = "Wi-Fi, Developer options and the apps on this device"
     const val NATIVE_SCREENS = "Native screens"
 
+    const val SYSTEM = "System"
+    const val SYSTEM_DETAIL = "Settings, Wi-Fi, Developer options and device mode, without a touchscreen"
+    const val SYSTEM_DEVELOPER = "Developer options"
+    const val SYSTEM_WIFI = "Wi-Fi"
+    const val SYSTEM_HOME_APP = "Choose home app"
+    const val SYSTEM_GOOGLE_TV = "Open Google TV home"
+    const val SYSTEM_DEVICE_MODE = "Device mode"
+    const val SYSTEM_RELEASE_TO_OPEN = "Release Back to open System"
+    const val SYSTEM_UNLOCK_DEVELOPER = "Press Build 7 times to unlock Developer options"
+
     const val SEARCH_TITLE = "Find something good"
     const val SEARCH_HINT = "Search your Hub"
     const val SEARCH_CONFIRM = "Search"
@@ -92,7 +103,7 @@ internal enum class PageOption { Search, Share, Refresh, Browser, Server }
 internal data class PageOptionEntry(val option: PageOption, val row: MenuRow)
 
 /** The device-level actions of `connectionOptions` (`MainActivity.java:780`), plus the kill switch. */
-internal enum class ServerOption { ChangeServer, CheckUpdates, AndroidSettings, NativeScreens }
+internal enum class ServerOption { ChangeServer, CheckUpdates, AndroidSettings, NativeScreens, System }
 
 internal data class ServerOptionEntry(val option: ServerOption, val row: MenuRow)
 
@@ -203,7 +214,35 @@ internal fun serverOptionEntries(
             selected = nativeScreens,
         ),
     ),
+    ServerOptionEntry(
+        ServerOption.System,
+        MenuRow(icon = "settings", title = MenuText.SYSTEM, detail = MenuText.SYSTEM_DETAIL),
+    ),
 )
+
+/** What the device-mode row says: the stored choice, and what it does. */
+internal fun deviceModeDetail(mode: DeviceMode): String = when (mode) {
+    DeviceMode.AUTO -> "Auto. The layout follows what this device reports."
+    DeviceMode.TV -> "TV. Always the remote-first layout with the side rail."
+    DeviceMode.TOUCH -> "Touch. Phone or tablet layout with the bottom bar."
+}
+
+/** The System sheet's rows, in the order a viewer reaches for them; the Google TV row only when [googleTv]. */
+internal fun systemEntries(googleTv: Boolean, mode: DeviceMode): List<SystemEntry> = buildList {
+    add(SystemEntry(SystemItem.AndroidSettings, MenuRow(icon = "settings", title = MenuText.ANDROID_SETTINGS)))
+    add(SystemEntry(SystemItem.DeveloperOptions, MenuRow(icon = "settings", title = MenuText.SYSTEM_DEVELOPER)))
+    add(SystemEntry(SystemItem.Wifi, MenuRow(icon = "globe", title = MenuText.SYSTEM_WIFI)))
+    add(SystemEntry(SystemItem.HomeApp, MenuRow(icon = "tv", title = MenuText.SYSTEM_HOME_APP)))
+    if (googleTv) add(SystemEntry(SystemItem.GoogleTvHome, MenuRow(icon = "tv", title = MenuText.SYSTEM_GOOGLE_TV)))
+    add(
+        SystemEntry(
+            SystemItem.DeviceMode,
+            MenuRow(icon = "screen", title = MenuText.SYSTEM_DEVICE_MODE, detail = deviceModeDetail(mode)),
+        ),
+    )
+}
+
+internal data class SystemEntry(val item: SystemItem, val row: MenuRow)
 
 /** `"Connected to " + server.replaceFirst("^https?://", "") + "…"` — the Java's own sentence. */
 internal fun changeServerDetail(server: String): String =

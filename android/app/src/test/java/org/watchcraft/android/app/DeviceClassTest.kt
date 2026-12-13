@@ -10,7 +10,7 @@ class DeviceClassTest {
     fun theSystemSayingTelevisionIsATelevision() {
         assertEquals(
             DeviceClass.TV,
-            deviceClass(Configuration.UI_MODE_TYPE_TELEVISION, leanback = false, smallestScreenWidthDp = 360),
+            deviceClass(Configuration.UI_MODE_TYPE_TELEVISION, leanback = false, touchscreen = true, smallestScreenWidthDp = 360),
         )
     }
 
@@ -18,7 +18,7 @@ class DeviceClassTest {
     fun theLeanbackFeatureIsATelevisionEvenBeforeTheModeSettles() {
         assertEquals(
             DeviceClass.TV,
-            deviceClass(Configuration.UI_MODE_TYPE_NORMAL, leanback = true, smallestScreenWidthDp = 960),
+            deviceClass(Configuration.UI_MODE_TYPE_NORMAL, leanback = true, touchscreen = true, smallestScreenWidthDp = 960),
         )
     }
 
@@ -26,7 +26,7 @@ class DeviceClassTest {
     fun aTelevisionIsNeverMistakenForATablet() {
         assertEquals(
             DeviceClass.TV,
-            deviceClass(Configuration.UI_MODE_TYPE_TELEVISION, leanback = true, smallestScreenWidthDp = 1280),
+            deviceClass(Configuration.UI_MODE_TYPE_TELEVISION, leanback = true, touchscreen = true, smallestScreenWidthDp = 1280),
         )
     }
 
@@ -34,7 +34,7 @@ class DeviceClassTest {
     fun aPhoneStaysAPhone() {
         assertEquals(
             DeviceClass.PHONE,
-            deviceClass(Configuration.UI_MODE_TYPE_NORMAL, leanback = false, smallestScreenWidthDp = 411),
+            deviceClass(Configuration.UI_MODE_TYPE_NORMAL, leanback = false, touchscreen = true, smallestScreenWidthDp = 411),
         )
     }
 
@@ -42,7 +42,7 @@ class DeviceClassTest {
     fun theFirstWidthAndroidCallsATablet() {
         assertEquals(
             DeviceClass.TABLET,
-            deviceClass(Configuration.UI_MODE_TYPE_NORMAL, leanback = false, smallestScreenWidthDp = TABLET_MIN_WIDTH_DP),
+            deviceClass(Configuration.UI_MODE_TYPE_NORMAL, leanback = false, touchscreen = true, smallestScreenWidthDp = TABLET_MIN_WIDTH_DP),
         )
     }
 
@@ -50,7 +50,7 @@ class DeviceClassTest {
     fun aWideScreenIsATablet() {
         assertEquals(
             DeviceClass.TABLET,
-            deviceClass(Configuration.UI_MODE_TYPE_NORMAL, leanback = false, smallestScreenWidthDp = 800),
+            deviceClass(Configuration.UI_MODE_TYPE_NORMAL, leanback = false, touchscreen = true, smallestScreenWidthDp = 800),
         )
     }
 
@@ -58,7 +58,65 @@ class DeviceClassTest {
     fun carModeIsNotATelevision() {
         assertEquals(
             DeviceClass.PHONE,
-            deviceClass(Configuration.UI_MODE_TYPE_CAR, leanback = false, smallestScreenWidthDp = 411),
+            deviceClass(Configuration.UI_MODE_TYPE_CAR, leanback = false, touchscreen = true, smallestScreenWidthDp = 411),
         )
+    }
+
+    @Test
+    fun aDeviceWithoutATouchscreenIsATelevision() {
+        assertEquals(
+            DeviceClass.TV,
+            deviceClass(Configuration.UI_MODE_TYPE_NORMAL, leanback = false, touchscreen = false, smallestScreenWidthDp = 411),
+        )
+    }
+
+    @Test
+    fun touchModeOverridesEverySignalAndFallsBackToWidth() {
+        assertEquals(
+            DeviceClass.TABLET,
+            deviceClass(
+                Configuration.UI_MODE_TYPE_TELEVISION, leanback = true, touchscreen = false,
+                smallestScreenWidthDp = 960, mode = DeviceMode.TOUCH,
+            ),
+        )
+        assertEquals(
+            DeviceClass.PHONE,
+            deviceClass(
+                Configuration.UI_MODE_TYPE_TELEVISION, leanback = true, touchscreen = false,
+                smallestScreenWidthDp = 411, mode = DeviceMode.TOUCH,
+            ),
+        )
+    }
+
+    @Test
+    fun tvModeOverridesAPhone() {
+        assertEquals(
+            DeviceClass.TV,
+            deviceClass(
+                Configuration.UI_MODE_TYPE_NORMAL, leanback = false, touchscreen = true,
+                smallestScreenWidthDp = 411, mode = DeviceMode.TV,
+            ),
+        )
+    }
+
+    @Test
+    fun autoTrustsDetection() {
+        assertEquals(
+            DeviceClass.PHONE,
+            deviceClass(
+                Configuration.UI_MODE_TYPE_NORMAL, leanback = false, touchscreen = true,
+                smallestScreenWidthDp = 411, mode = DeviceMode.AUTO,
+            ),
+        )
+    }
+
+    @Test
+    fun modeCyclesAndParsesDefensively() {
+        assertEquals(DeviceMode.TV, DeviceMode.AUTO.next())
+        assertEquals(DeviceMode.TOUCH, DeviceMode.TV.next())
+        assertEquals(DeviceMode.AUTO, DeviceMode.TOUCH.next())
+        assertEquals(DeviceMode.AUTO, DeviceMode.parse(null))
+        assertEquals(DeviceMode.AUTO, DeviceMode.parse("nonsense"))
+        assertEquals(DeviceMode.TOUCH, DeviceMode.parse("TOUCH"))
     }
 }

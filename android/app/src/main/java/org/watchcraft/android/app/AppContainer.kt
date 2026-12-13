@@ -9,8 +9,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 import org.watchcraft.android.data.ActiveProfile
 import org.watchcraft.android.net.WebViewCookieStore
@@ -66,9 +70,19 @@ class AppContainer(context: Context) {
     /** Lives as long as the process: cache warmers, migrations, progress beacons. */
     val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    val deviceClass: DeviceClass = detectDeviceClass(context)
-
     val settings = SettingsStore(context.settingsDataStore)
+
+    /**
+     * The layout this device gets: detection, unless the viewer forced a mode in the System sheet.
+     *
+     * A flow rather than a startup value because the override is the escape from a wrong detection, so it has to
+     * take effect when it is chosen, not at the next launch. It starts on plain detection and corrects itself
+     * on the first settings emission, which the shell waits for before drawing anything.
+     */
+    val deviceClass: StateFlow<DeviceClass> = settings.settings
+        .map { saved -> detectDeviceClass(context, saved.deviceMode) }
+        .distinctUntilChanged()
+        .stateIn(appScope, SharingStarted.Eagerly, detectDeviceClass(context))
 
     /**
      * Who is watching: no header in accounts mode (the server resolves it), the page's own `localStorage` choice in
@@ -172,7 +186,7 @@ class AppContainer(context: Context) {
         video = repositories.video,
         feed = repositories.feed,
         history = repositories.history,
-        deviceClass = deviceClass,
+        deviceClass = deviceClass.value,
         playerSettings = playerSettings,
         // "Save to playlist": `POST /api/candidates`, the endpoint the web's add-to-playlist dialog posts
         // (`api.ts` `addCandidate`). The chip is drawn because this is non-null — see `WatchDetailPanel`.

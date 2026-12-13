@@ -1,7 +1,18 @@
 package org.watchcraft.android.app
 
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.util.Log
+import android.view.KeyEvent
+import android.window.BackEvent
+import android.window.OnBackAnimationCallback
+import android.window.OnBackInvokedDispatcher
+import androidx.annotation.RequiresApi
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -16,6 +27,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -29,6 +41,8 @@ import org.watchcraft.android.WatcherMessaging
 import org.watchcraft.android.net.ApiResult
 import org.watchcraft.android.ui.menu.HubMenuActions
 import org.watchcraft.android.ui.menu.HubMenuOverlay
+import org.watchcraft.android.ui.menu.MenuText
+import org.watchcraft.android.ui.menu.openAndroidSettings
 import org.watchcraft.android.ui.menu.rememberHubMenuController
 import org.watchcraft.android.ui.menu.rememberHubNavigator
 import org.watchcraft.android.ui.nav.HubContent
@@ -93,7 +107,7 @@ import kotlinx.coroutines.launch
  *   `HubTheme`, because every Hub screen reads its colours from there and `ui/theme` provides no defaults.
  * - **Configuration changes** are declared in the manifest exactly as the Java activity declares them (plus `screenLayout` for
  *   picture-in-picture), so a rotation does not recreate this activity — and, once the WebView lives here, does
- *   not reload a page. The device class is a process-level value (`AppContainer.deviceClass`).
+ *   not reload a page. The device class is `AppContainer.deviceClass`, a flow that follows the System sheet's device mode.
  */
 class MainActivity : ComponentActivity() {
 
@@ -126,8 +140,157 @@ class MainActivity : ComponentActivity() {
      */
     private val updater: Updater by lazy { Updater.create(this, app.container.appScope) }
 
+    /**
+     * How many times the System sheet has been asked for since launch, by the Menu key or a held Back. The shell
+     * opens the sheet on each increment, the way [watcherClicks] opens the Watcher page — state the composition
+     * observes, so a key handled here reaches a sheet drawn there without either owning the other.
+     */
+    private var systemRequests by mutableIntStateOf(0)
+
+    /** Whether the shell is composed, so there is a sheet to open; before that a hold goes straight to Settings. */
+    private var shellReady = false
+
+    private val backHold = BackHold()
+    private val handler = Handler(Looper.getMainLooper())
+    private val backHoldCheck = Runnable { if (backHold.poll(SystemClock.uptimeMillis())) holdReached() }
+
+    /**
+     * The remote-only way into Android's settings, ahead of every screen.
+     *
+     * `dispatchKeyEvent` is the first thing a key reaches, before the WebView, the player's key map or any
+     * Compose handler, so these two gestures work wherever focus is. Both leave ordinary keys alone:
+     *
+     * - **Menu** opens the System sheet on its down and swallows the rest of the press. (A Google TV remote has
+     *   no Menu key; other remotes and `adb shell input keyevent 82` do.)
+     * - **Back** (API 32 and older; from 33 the platform hands Back to the callback dispatcher, from 34 to [BackHoldCallback], and it never
+     *   arrives here) is never consumed by a short press — its down and up flow to the page, the player or Compose
+     *   exactly as before. The hold is only timed here, by a timer and by any auto-repeat. At
+     *   [BackHold.THRESHOLD_MS] a toast says "release", from then on the repeats are swallowed, and the *release*
+     *   opens the sheet and is swallowed too. Opening on the release rather than at the 2 s mark is deliberate:
+     *   the sheet is a `Dialog` window, and a key-up that arrives after it appeared would be delivered to the
+     *   dialog as a Back press and close it at once.
+     *
+     * A Compose `Dialog` is its own window and gets keys directly, so the gesture is not heard while another sheet
+     * is open; each sheet has Done and the rail has System, so that is a smaller problem than the alternative of
+     * stealing Back from the player.
+     *
+     * Lint's two objections are suppressed on purpose: `ComponentActivity.dispatchKeyEvent` is `@RestrictedApi`
+     * only to discourage overriding it, and there is no other hook that runs ahead of a focused WebView; and the
+     * Back check is about the back *gesture* migrating to callbacks — this does not consume a short press, so the
+     * shell's `BackHandler` and the predictive-back callbacks still see every ordinary Back.
+     */
+    @SuppressLint("RestrictedApi", "GestureBackNavigation")
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        when (event.keyCode) {
+            // The screen gets Menu first (home opens Your Hub with it); only a Menu nobody wanted opens System.
+            KeyEvent.KEYCODE_MENU -> {
+                if (super.dispatchKeyEvent(event)) return true
+                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) openSystem()
+                return true
+            }
+
+            KeyEvent.KEYCODE_BACK -> when (event.action) {
+                KeyEvent.ACTION_DOWN -> if (event.repeatCount == 0) {
+                    // A new press, whatever state a lost key-up left behind.
+                    handler.removeCallbacks(backHoldCheck)
+                    backHold.cancel()
+                    backHold.down(event.eventTime)
+                    handler.postDelayed(backHoldCheck, BackHold.THRESHOLD_MS)
+                } else if (backHold.swallowing) {
+                    return true
+                } else if (backHold.poll(event.eventTime)) {
+                    holdReached()
+                    return true
+                }
+
+                KeyEvent.ACTION_UP -> {
+                    handler.removeCallbacks(backHoldCheck)
+                    if (backHold.up()) {
+                        openSystem()
+                        return true
+                    }
+                }
+            }
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
+    /** Two seconds of Back: tell the viewer the release will open the sheet. */
+    private fun holdReached() {
+        Toast.makeText(this, MenuText.SYSTEM_RELEASE_TO_OPEN, Toast.LENGTH_SHORT).show()
+    }
+
+    /** The sheet when the shell is up; Android's settings straight away when it is not (still loading). */
+    private fun openSystem() {
+        if (shellReady) {
+            systemRequests++
+        } else {
+            openAndroidSettings(this) { message -> Toast.makeText(this, message, Toast.LENGTH_LONG).show() }
+        }
+    }
+
+    /**
+     * Back on Android 14+, where it never reaches [dispatchKeyEvent].
+     *
+     * With `enableOnBackInvokedCallback` on (kept on: turning it off would hand Back to Compose's focus system as
+     * a key, which can spend it on leaving a focus group instead of going back), the platform routes the Back key
+     * to the top `OnBackInvokedCallback`: `onBackStarted` on the key's down, `onBackInvoked` on its up,
+     * `onBackCancelled` if the press is cancelled. This callback sits above `androidx.activity`'s (overlay
+     * priority), times the hold with the same [BackHold], and hands every short press to
+     * [onBackPressedDispatcher] — so `BackHandler`s, the web view's callback and the default finish behave
+     * exactly as they did when the platform called them directly.
+     */
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private inner class BackHoldCallback : OnBackAnimationCallback {
+        override fun onBackStarted(backEvent: BackEvent) {
+            Log.d(BACK_TAG, "onBackStarted")
+            handler.removeCallbacks(backHoldCheck)
+            backHold.cancel()
+            backHold.down(SystemClock.uptimeMillis())
+            handler.postDelayed(backHoldCheck, BackHold.THRESHOLD_MS)
+        }
+
+        override fun onBackProgressed(backEvent: BackEvent) = Unit
+
+        override fun onBackCancelled() {
+            handler.removeCallbacks(backHoldCheck)
+            backHold.cancel()
+        }
+
+        override fun onBackInvoked() {
+            Log.d(BACK_TAG, "onBackInvoked held=${backHold.swallowing}")
+            handler.removeCallbacks(backHoldCheck)
+            if (backHold.up()) openSystem() else onBackPressedDispatcher.onBackPressed()
+        }
+    }
+
+    /** A system panel or dialog took the keys mid-hold: its key-up will never arrive here. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) {
+            handler.removeCallbacks(backHoldCheck)
+            backHold.cancel()
+        }
+    }
+
+    override fun onPause() {
+        handler.removeCallbacks(backHoldCheck)
+        backHold.cancel()
+        super.onPause()
+    }
+
+    private fun setShellReady(ready: Boolean) {
+        shellReady = ready
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(
+                OnBackInvokedDispatcher.PRIORITY_OVERLAY,
+                BackHoldCallback(),
+            )
+        }
         // The app's one `401` listener (`net/ApiResult.kt` records every session-scoped `401` through it). The
         // object it feeds is the session the screens are already built on: `ActiveProfile` answers "who is
         // watching" and, once told the session is gone, is what makes `ui/nav`'s gate open the web's `/welcome`.
@@ -142,19 +305,28 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val container = app.container
+            val deviceClass by container.deviceClass.collectAsState()
+            // Choosing another device mode in the System sheet changes this, and the layout (rail or bottom bar,
+            // type scale) is chosen from it once, here. Keyed so the whole shell is built again under the new
+            // class instead of half of it holding the old one; that is as heavy as a restart and as rare.
+            key(deviceClass) {
             // Every Hub screen reads its colours, type scale and focus look from the theme, and `ui/theme` errors
             // rather than falling back — so the shell is inside `HubTheme` from its first line.
-            HubTheme(deviceClass = container.deviceClass.toHubDeviceClass()) {
+            HubTheme(deviceClass = deviceClass.toHubDeviceClass()) {
                 HubActivityContent(
                     container = container,
                     updater = updater,
                     watcherClicks = watcherClicks,
+                    systemRequests = systemRequests,
+                    onShellReady = ::setShellReady,
+                    onSystemHandled = { systemRequests = 0 },
                     openedByWatcher = openedByWatcher,
                     launchIntent = launchIntent,
                     isHomeApp = homeApp,
                     onSettingsSeen = { value -> seen = value },
                     onFinish = { finish() },
                 )
+            }
             }
         }
     }
@@ -189,6 +361,9 @@ private fun HubActivityContent(
     container: AppContainer,
     updater: Updater,
     watcherClicks: Int,
+    systemRequests: Int,
+    onShellReady: (Boolean) -> Unit,
+    onSystemHandled: () -> Unit,
     openedByWatcher: Boolean,
     launchIntent: Intent?,
     isHomeApp: Boolean,
@@ -199,12 +374,17 @@ private fun HubActivityContent(
     val wiredServer by container.server.collectAsState()
     val repositories by container.repositories.collectAsState()
 
+    // A held Back or the Menu key can only open the sheet while the shell below is composed; until then the
+    // activity sends it to Android's settings instead.
+    DisposableEffect(Unit) { onDispose { onShellReady(false) } }
+
     val known = settings
     val wired = repositories
     // Two waits, both a spinner rather than a screen: the settings (the legacy import plus the first DataStore
     // emission), and — for a device that has a server saved — the container's wiring, which is what the client and
     // the repositories are built from. A device with no server never waits for the second.
     if (known == null || (canonicalServer(known) != null && wired == null)) {
+        SideEffect { onShellReady(false) }
         ShellLoading()
         return
     }
@@ -220,6 +400,14 @@ private fun HubActivityContent(
     // The menus and the page layer. One controller and one navigator per shell, one WebView handle for both the page
     // and the sheets' Share / Open in browser / Refresh.
     val menus = rememberHubMenuController()
+    SideEffect { onShellReady(true) }
+    LaunchedEffect(systemRequests) {
+        // One-shot: a rebuilt shell (device mode change, back from loading) must not reopen a sheet already shown.
+        if (systemRequests > 0) {
+            menus.openSystem()
+            onSystemHandled()
+        }
+    }
     val navigator = rememberHubNavigator()
     val handle = remember { WebFallbackHandle() }
 
@@ -264,6 +452,7 @@ private fun HubActivityContent(
             setNativeScreens = { enabled -> scope.launch { container.settings.setNativeScreens(enabled) } },
             setNavSlots = { slots -> scope.launch { container.settings.setNavSlots(slots) } },
             setLanding = { path -> scope.launch { container.settings.setLanding(path) } },
+            setDeviceMode = { mode -> scope.launch { container.settings.setDeviceMode(mode) } },
             toast = { message -> Toast.makeText(context, message, Toast.LENGTH_LONG).show() },
         )
     }
@@ -298,6 +487,7 @@ private fun HubActivityContent(
         onOpenMenu = menus::openYourHub,
         onOpenPageOptions = menus::openPageOptions,
         onOpenWatch = menus::openWatch,
+        onOpenSystem = menus::openSystem,
         onLaunchUpdateCheck = { updater.checkForUpdate(silent = true) },
         navigator = navigator,
         content = content,
@@ -409,3 +599,6 @@ private fun rememberWebSurface(
         }
     }
 }
+
+/** `adb logcat -s HubBack` shows whether the platform reports the Back key's down, which the hold needs. */
+private const val BACK_TAG = "HubBack"

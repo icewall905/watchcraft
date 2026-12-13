@@ -11,6 +11,11 @@
     <!-- Runs on phones and on TV sticks alike, so neither feature may be required. -->
     <uses-feature android:name="android.hardware.touchscreen" android:required="false" />
     <uses-feature android:name="android.software.leanback" android:required="false" />
+    <!-- Package visibility (API 30+) for the System sheet's "Open Google TV home" row, which is hidden when the
+         launcher cannot be resolved. -->
+    <queries>
+        <package android:name="com.google.android.apps.tv.launcherx" />
+    </queries>
     <application android:name=".app.HubApp" android:label="The Hub" android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher"
         android:banner="@drawable/tv_banner"
         android:theme="@style/AppTheme" android:allowBackup="false" android:dataExtractionRules="@xml/data_extraction_rules" android:usesCleartextTraffic="true" android:supportsRtl="true">

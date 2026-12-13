@@ -98,6 +98,8 @@ internal val WatcherUpdates = Route.Web("/watcher#watch-updates")
  *   navigated (`buildBottomBar`'s `tab[2].equals("/") ? showTvMenu(v) : navigate(...)`,
  *   `MainActivity.java:274`), and its first row, The Screen, is how the viewer got home from it. `null` keeps
  *   today's behaviour, where the slot navigates to the home screen.
+ * @param onOpenSystem the rail's last item, the System sheet. The activity also opens that sheet from the Menu key
+ *   and a held Back; the rail item is the visible route for a viewer who has not been told about either.
  * @param onLaunchUpdateCheck the update check the page asks for once after a launch (`WebActions`), which the
  *   activity points at `app/Updater`.
  * @param navigator the menus' view of the shell: where the page is, and how to route a path. The shell binds it
@@ -122,6 +124,7 @@ fun HubShell(
     onOpenMenu: (() -> Unit)? = null,
     onOpenPageOptions: (() -> Unit)? = null,
     onOpenWatch: (() -> Unit)? = null,
+    onOpenSystem: (() -> Unit)? = null,
     onLaunchUpdateCheck: () -> Unit = {},
     navigator: HubNavigator = rememberHubNavigator(),
     content: HubContent? = null,
@@ -261,6 +264,7 @@ fun HubShell(
                     selected = selected,
                     onSelect = { select(it) },
                     onOpenMenu = onOpenMenu,
+                    onOpenSystem = onOpenSystem,
                 )
             }
             // `route = current` is `null` until the `NavHost` below has installed its graph and a start

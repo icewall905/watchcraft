@@ -39,6 +39,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import org.watchcraft.android.Feature
 import org.watchcraft.android.Navigation
+import org.watchcraft.android.app.DeviceMode
 import org.watchcraft.android.app.Settings
 import org.watchcraft.android.ui.common.hubFocusVisual
 import org.watchcraft.android.ui.common.rememberFocusVisual
@@ -120,6 +121,9 @@ sealed interface HubSheet {
     /** Device-level options: server, update check, Android settings, native screens. */
     data object ServerAndApp : HubSheet
 
+    /** The remote-only way out: Android settings, Wi-Fi, Developer options, home app, device mode. */
+    data object System : HubSheet
+
     /** The four bottom-bar buttons and their reset. */
     data object BottomBar : HubSheet
 
@@ -161,6 +165,11 @@ class HubMenuController {
         sheet = HubSheet.Watch
     }
 
+    /** The permanent escape hatch; opened by the rail's System item and by the global Menu / hold-Back key. */
+    fun openSystem() {
+        sheet = HubSheet.System
+    }
+
     fun open(sheet: HubSheet) {
         this.sheet = sheet
     }
@@ -190,6 +199,7 @@ fun rememberHubMenuController(): HubMenuController = remember { HubMenuControlle
  * @param setNativeScreens the kill switch, one settings write.
  * @param setNavSlots the four bottom-bar buttons, one list write.
  * @param setLanding the start page, one write.
+ * @param setDeviceMode the System sheet's device-mode override, one write.
  * @param toast a message from a sheet, in the shell's own voice (`Toast.makeText(…, LENGTH_LONG)`).
  */
 class HubMenuActions(
@@ -200,6 +210,7 @@ class HubMenuActions(
     val setNativeScreens: (Boolean) -> Unit = {},
     val setNavSlots: (List<String?>) -> Unit = {},
     val setLanding: (String) -> Unit = {},
+    val setDeviceMode: (DeviceMode) -> Unit = {},
     val toast: (String) -> Unit = {},
 )
 
@@ -251,6 +262,8 @@ fun HubMenuOverlay(
             nativeScreens = settings.nativeScreens,
             actions = actions,
         )
+
+        HubSheet.System -> SystemSheet(controller, settings.deviceMode, versionName, actions)
 
         HubSheet.BottomBar -> BottomBarSheet(controller, slots, actions)
 
@@ -322,6 +335,9 @@ private fun YourHubSheet(
         )
         Spacer(Modifier.height(12.dp))
         MenuAction(label = MenuText.SERVER_AND_APP, onClick = { controller.open(HubSheet.ServerAndApp) })
+        Spacer(Modifier.height(12.dp))
+        // Also on a phone's More menu: the bottom bar is the only route there, and it has no System slot.
+        MenuAction(label = MenuText.SYSTEM, onClick = { controller.open(HubSheet.System) })
     }
 }
 
@@ -456,6 +472,63 @@ private fun ServerAndAppSheet(
 
                         // One write, and the sheet stays open: the row is its own confirmation.
                         ServerOption.NativeScreens -> actions.setNativeScreens(!nativeScreens)
+
+                        ServerOption.System -> controller.open(HubSheet.System)
+                    }
+                },
+            )
+            MenuRowGap()
+        }
+    }
+}
+
+// ------------------------------------------------------------------ system
+
+/**
+ * The System sheet: the way out of the app that needs nothing but a D-pad.
+ *
+ * Each row is one launch from [systemLaunches]; the sheet closes first so Android's screen opens over the app,
+ * not over a dialog. Device mode stays open and cycles, like the kill switch, because the row is its own
+ * confirmation. The status line is not focusable: it is for reading an address off the TV to use with adb.
+ */
+@Composable
+private fun SystemSheet(
+    controller: HubMenuController,
+    mode: DeviceMode,
+    versionName: String,
+    actions: HubMenuActions,
+) {
+    val context = LocalContext.current
+    val googleTv = remember { googleTvHomeIntent(context) != null }
+    val entries = remember(googleTv, mode) { systemEntries(googleTv, mode) }
+    val status = remember { systemStatus(deviceIpv4(context), adbEnabled(context), versionName) }
+    val firstFocus = rememberInitialFocus()
+    MenuSheet(
+        title = MenuText.SYSTEM,
+        cornerLabel = MenuText.DONE,
+        onCorner = controller::close,
+        onDismiss = controller::close,
+        tall = false,
+        subtitle = status,
+    ) {
+        Spacer(Modifier.height(4.dp))
+        entries.forEachIndexed { index, entry ->
+            MenuRowView(
+                row = entry.row,
+                focusRequester = if (index == 0) firstFocus else null,
+                onClick = {
+                    when (entry.item) {
+                        SystemItem.DeviceMode -> actions.setDeviceMode(mode.next())
+
+                        SystemItem.GoogleTvHome -> {
+                            controller.close()
+                            openGoogleTvHome(context, actions.toast)
+                        }
+
+                        else -> {
+                            controller.close()
+                            launchSystemItem(context, entry.item, actions.toast)
+                        }
                     }
                 },
             )
