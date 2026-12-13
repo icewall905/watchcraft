@@ -69,3 +69,15 @@ battery use for The Hub. After a force-stop, reopen the app to resume listening.
 
 **Disable on this device** removes the local connection. **Disconnect all Android devices**
 revokes the profile topic on the Hub. Pair again to create a new topic.
+
+## TV debloat
+
+`tools/tv-debloat.sh` disables non-essential Google apps (YouTube, Play Movies, Games, recommendations,
+feedback) on a Chromecast with Google TV over `adb`, with no root (`pm disable-user --user 0`). Play Store,
+Play Services, voice search, WebView, the Google TV launcher, setup and settings are on a hard NEVER list.
+
+- Dry run by default; `--apply` acts, `--with-cast` adds the Cast receiver, `--extra a,b` adds packages.
+- Select the device with `-s SERIAL`, `ADB_SERIAL`, or `--host 10.0.2.35` (runs `adb connect`).
+- Disabled packages are logged to `./tv-debloat.log` (override with `LOG`).
+- `tools/tv-restore.sh [--apply]` re-enables from the log; `--all` re-enables every candidate.
+- Also set manually: Apps only mode on the account, ads personalisation off, usage & diagnostics off.
