@@ -145,7 +145,16 @@ class NavEngine {
 			true
 		);
 		// Mouse, touch or wheel: the user is browsing by hand, so a pending focus restore must not move the page later.
-		const byHand = () => { root.dataset.modality = 'pointer'; this.pendingRestore = null; };
+		const byHand = (e?: Event) => {
+			root.dataset.modality = 'pointer';
+			this.pendingRestore = null;
+			// A tap on a text box the remote had silenced gets its system keyboard back.
+			const t = e?.target;
+			if (t instanceof HTMLElement && isTextInput(t) && t.dataset.navInputmode !== undefined) {
+				t.removeAttribute('inputmode');
+				delete t.dataset.navInputmode;
+			}
+		};
 		window.addEventListener('pointerdown', byHand, true);
 		window.addEventListener('wheel', byHand, { capture: true, passive: true });
 		window.addEventListener('touchmove', byHand, { capture: true, passive: true });
@@ -347,6 +356,12 @@ class NavEngine {
 
 	focus(el: HTMLElement, o: { scroll?: boolean } = {}) {
 		const entry = this.entries.get(el);
+		// With a remote, moving onto a text box must not raise the system keyboard: OK opens the app's own
+		// keyboard (osk) instead, and a system keyboard there also swallowed Back. A physical keyboard still types.
+		if (this.remote && isTextInput(el) && !el.hasAttribute('inputmode')) {
+			el.setAttribute('inputmode', 'none');
+			el.dataset.navInputmode = '';
+		}
 		el.focus({ preventScroll: true });
 		if (o.scroll === false) return;
 		// Rows and grids of cards scroll to the centre (10-foot browsing); everything else just into view.
@@ -396,7 +411,9 @@ class NavEngine {
 			}
 		}
 		const pointer = this.modality === 'pointer';
-		const content = (e: Entry) => !e.el.closest('[data-nav-skip-initial]') && !(pointer && isTextInput(e.el));
+		// A text box is never the automatic pick unless the page asks for it: on a TV, focusing one pops the system
+		// keyboard over the page the moment it opens (The Marquee's search box did).
+		const content = (e: Entry) => !e.el.closest('[data-nav-skip-initial]') && !isTextInput(e.el);
 		// The last autofocus wins: later/deeper content (a form) is more specific than navigation (a side menu).
 		const preferred = cands.findLast((e) => e.opts.autofocus && !(pointer && isTextInput(e.el))) ?? cands.find(content);
 		if (current && current.el.isConnected && this.usable(current)) {
@@ -418,7 +435,7 @@ class NavEngine {
 				setTimeout(() => this.queueEnsure(true), 300);
 				return;
 			}
-			pick = cands[0];
+			pick = cands.find((e) => !isTextInput(e.el)) ?? cands[0];
 		}
 		if (pointer && isTextInput(pick.el)) return; // never pop a phone keyboard on its own
 		this.autoFocused = pick.el;

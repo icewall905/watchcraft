@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { freshPage } from './helpers';
+import { expectFocus, freshPage, moveUntil } from './helpers';
 
 const movieId = 'a'.repeat(32);
 const seriesId = 'b'.repeat(32);
@@ -63,4 +63,21 @@ test('a YouTube trailer plays from the downloaded copy inside the app', async ({
 	await expect(dialog.locator('video')).toHaveAttribute('src', file);
 	await dialog.getByRole('button', { name: 'Close trailer' }).click();
 	await expect(dialog).toBeHidden();
+});
+
+test('opening The Marquee with a remote focuses the library, not the search box, and never raises a keyboard', async ({ page }) => {
+	await page.route('**/api/jellyfin/status', (r) => r.fulfill({ json: { configured: true, allowed: true, linked: true, user_name: 'me', is_admin: false, server_name: 'Den', version: '10.10' } }));
+	await page.route('**/api/jellyfin/home', (r) => r.fulfill({ json: {
+		resume: [item(movieId, 'Quiet Film', 'Movie')], next_up: [], latest: [],
+		views: [{ ...item(seasonId, 'Movies', 'CollectionFolder'), playable: false }]
+	} }));
+	await freshPage(page, '/');
+	await page.evaluate(() => localStorage.setItem('wc.remoteKeys', 'on')); // remote-key mode, as on the TV
+	await page.goto('/jellyfin');
+	await expect(page.getByRole('searchbox', { name: 'Search Jellyfin' })).toBeVisible();
+	await expectFocus(page, /Quiet Film/);
+
+	// Moving up onto the search box keeps the system keyboard down (OK opens the app's own keyboard).
+	await moveUntil(page, 'ArrowUp', /Search movies and shows/);
+	await expect(page.getByRole('searchbox', { name: 'Search Jellyfin' })).toHaveAttribute('inputmode', 'none');
 });
