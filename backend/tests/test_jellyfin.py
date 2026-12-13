@@ -108,7 +108,7 @@ class FakeJellyfin:
 
     @staticmethod
     def streams():
-        return [{'Index': 0, 'Type': 'Video'},
+        return [{'Index': 0, 'Type': 'Video', 'Width': 1920, 'Height': 1080, 'Codec': 'hevc', 'RealFrameRate': 23.976025},
                 {'Index': 1, 'Type': 'Audio', 'DisplayTitle': 'English', 'IsDefault': True},
                 {'Index': 2, 'Type': 'Audio', 'DisplayTitle': 'German'},
                 {'Index': 3, 'Type': 'Subtitle', 'DisplayTitle': 'English SRT', 'IsTextSubtitleStream': True,
@@ -419,3 +419,20 @@ def test_youtube_trailer_is_cached_and_served_to_the_player(fake):
         part = c.get(st['url'], headers={'Range': 'bytes=0-3'})
         assert part.status_code == 206 and part.content == b'mp4-'
         assert c.post(f'/api/jellyfin/trailer/{vid}').json()['status'] == 'ready'
+
+
+def test_native_player_direct_plays_matroska_and_learns_the_frame_rate(fake):
+    """The app's own player plays MKV and in-file subtitles, switches audio itself, and matches the TV's refresh rate."""
+    web = jf.device_profile({'max_bitrate': 8_000_000})
+    app_ = jf.device_profile({'max_bitrate': 8_000_000, 'native': True})
+    assert web['DirectPlayProfiles'][0]['Container'] == 'mp4,m4v'
+    assert 'mkv' in app_['DirectPlayProfiles'][0]['Container'].split(',')
+    assert {'Format': 'pgssub', 'Method': 'Embed'} in app_['SubtitleProfiles']
+    assert not any(p['Method'] == 'Embed' for p in web['SubtitleProfiles'])
+    with TestClient(app) as c:
+        _setup(c)
+        p = c.post(f'/api/jellyfin/items/{MOVIE}/play', json={'caps': {'native': True}, 'audio_index': 2}).json()
+        assert p['method'] == 'DirectPlay' and p['kind'] == 'file'  # another audio track is switched in the file
+        assert p['video'] == {'width': 1920, 'height': 1080, 'codec': 'hevc', 'framerate': 23.976025}
+        info = next(x for x in fake.calls if x.url.path.endswith('/PlaybackInfo'))
+        assert json.loads(info.content)['EnableDirectPlay'] is True

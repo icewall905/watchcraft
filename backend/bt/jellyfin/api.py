@@ -438,6 +438,9 @@ class Caps(BaseModel):
     surround: bool = False
     hdr: bool = False
     max_height: int = Field(0, ge=0, le=4320)
+    # The Android app's own player (Media3) rather than a browser: it plays Matroska and in-file subtitles,
+    # and switches audio tracks inside a direct-played file.
+    native: bool = False
 
 
 class PlayIn(BaseModel):
@@ -468,8 +471,9 @@ def play(item_id: str, body: PlayIn, pid: int = Depends(require_jellyfin)):
     sources = raw.get('MediaSources') or [{}]
     default_audio = next((s.get('DefaultAudioStreamIndex') for s in sources if s.get('Id') == body.media_source_id),
                          sources[0].get('DefaultAudioStreamIndex'))
-    # Browsers cannot switch audio inside a direct-played file: another track means a remux.
-    direct_ok = not body.force_transcode and (body.audio_index is None or body.audio_index == default_audio)
+    # Browsers cannot switch audio inside a direct-played file: another track means a remux. The native player can.
+    direct_ok = not body.force_transcode and (
+        body.caps.native or body.audio_index is None or body.audio_index == default_audio)
     caps = {**body.caps.model_dump(), 'max_bitrate': body.max_bitrate}
     info = _call(link, 'POST', f'/Items/{item_id}/PlaybackInfo', params={'userId': link.user_id}, json={
         'UserId': link.user_id, 'MaxStreamingBitrate': body.max_bitrate, 'StartTimeTicks': int(start_s * jf.TICKS),
@@ -519,8 +523,19 @@ def play(item_id: str, body: PlayIn, pid: int = Depends(require_jellyfin)):
         'audio_index': body.audio_index if body.audio_index is not None else src.get('DefaultAudioStreamIndex'),
         'subtitle_index': body.subtitle_index if body.subtitle_index is not None else src.get('DefaultSubtitleStreamIndex', -1),
         'transcode_reasons': [r.strip() for r in reasons.split(',') if r.strip()],
+        'video': _video_format(streams),
         'item': jf.item(raw, _image_url(pid)), 'next': _next_episode(link, pid, raw),
     }
+
+
+def _video_format(streams: list[dict]) -> dict | None:
+    """The source's picture: the native player matches the TV's refresh rate to `framerate`."""
+    v = next((s for s in streams if s.get('Type') == 'Video'), None)
+    if not v:
+        return None
+    rate = v.get('RealFrameRate') or v.get('AverageFrameRate')
+    return {'width': v.get('Width'), 'height': v.get('Height'), 'codec': v.get('Codec'),
+            'framerate': float(rate) if isinstance(rate, (int, float)) and rate > 0 else None}
 
 
 class ProgressIn(BaseModel):

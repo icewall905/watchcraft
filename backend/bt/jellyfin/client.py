@@ -232,13 +232,19 @@ def device_profile(caps: dict) -> dict:
     # Declaring SDR-only makes it transcode instead, tonemapping on the server's GPU (tonemap_cuda / VPP / OpenCL).
     ranges = conditions + [{'Condition': 'EqualsAny', 'Property': 'VideoRangeType', 'IsRequired': False,
                             'Value': HDR_RANGES if caps.get('hdr') else SDR_RANGES}]
+    native = bool(caps.get('native'))
+    # The app's Media3 player plays Matroska as well and draws subtitles carried inside the file, image ones too.
+    containers = 'mp4,m4v,mkv,webm' if native else 'mp4,m4v'
+    if native:
+        audio += ',vorbis'
+    embedded = [{'Format': f, 'Method': 'Embed'} for f in ('srt', 'subrip', 'ass', 'ssa', 'vtt', 'pgssub')] if native else []
     return {
         'Name': CLIENT,
         'MaxStreamingBitrate': caps['max_bitrate'],
         'MaxStaticBitrate': caps['max_bitrate'],
         'MusicStreamingTranscodingBitrate': 384000,
         'DirectPlayProfiles': [
-            {'Container': 'mp4,m4v', 'Type': 'Video', 'VideoCodec': ','.join(video), 'AudioCodec': audio},
+            {'Container': containers, 'Type': 'Video', 'VideoCodec': ','.join(video), 'AudioCodec': audio},
             {'Container': 'webm', 'Type': 'Video', 'VideoCodec': ','.join(c for c in ('vp8', 'vp9', 'av1') if c == 'vp8' or caps.get(c)),
              'AudioCodec': 'opus,vorbis'},
         ],
@@ -261,7 +267,7 @@ def device_profile(caps: dict) -> dict:
             {'Type': 'Video', 'Codec': 'av1', 'Conditions': ranges},
             {'Type': 'Video', 'Codec': 'vp9', 'Conditions': ranges},
         ],
-        'SubtitleProfiles': [
+        'SubtitleProfiles': embedded + [
             {'Format': 'vtt', 'Method': 'External'},
             {'Format': 'srt', 'Method': 'External'},
             {'Format': 'subrip', 'Method': 'External'},
