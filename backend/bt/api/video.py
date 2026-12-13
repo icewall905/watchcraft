@@ -131,11 +131,18 @@ async def search(q: str, n: int = 20, pid: int = Depends(profile_id)):
 @router.get("/video/{video_id}")
 async def video(video_id: str, pid: int = Depends(profile_id)):
     _vid(video_id)
-    info = await _yt(ytdl.video_info, video_id, "user")
-    out = await _db(_store_video, info, pid)
+    # The two extras need only the id, so they run alongside the extraction (about 3 s on a cold video) rather
+    # than after it; both catch their own errors and return None.
     ex = (await _db(get_settings))["extras"]
-    ryd_t = extras.dislikes(video_id) if ex.get("ryd") else asyncio.sleep(0, None)
-    da_t = extras.dearrow(video_id) if ex.get("dearrow") else asyncio.sleep(0, None)
+    ryd_t = asyncio.ensure_future(extras.dislikes(video_id) if ex.get("ryd") else asyncio.sleep(0, None))
+    da_t = asyncio.ensure_future(extras.dearrow(video_id) if ex.get("dearrow") else asyncio.sleep(0, None))
+    try:
+        info = await _yt(ytdl.video_info, video_id, "user")
+        out = await _db(_store_video, info, pid)
+    except BaseException:
+        ryd_t.cancel()
+        da_t.cancel()
+        raise
     out["dislikes"], out["dearrow"] = await asyncio.gather(ryd_t, da_t)
     out["has_captions"] = bool(ytdl.caption_tracks(info))
     return out
