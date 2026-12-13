@@ -52,9 +52,8 @@ import java.util.concurrent.atomic.AtomicBoolean
  *
  * ### What is deliberately *not* ported
  *
- * The Java copy stays in `MainActivity.java` until the lead deletes that activity; both run in this APK and
- * both start a `PackageInstaller` session that reports to the same [InstallResultReceiver]. That duplication
- * is the plan's, temporary choice — see the note in `ui/menu` and the N-11 report. Nothing here writes the
+ * Nothing: the Java copy that used to live in `MainActivity.java` is gone, so this is the only update path in
+ * the app and the only thing that starts a `PackageInstaller` session. Nothing here writes the
  * `connection` preferences; `InstallResultReceiver` owns `updateSkipped` and this class only reads it, exactly
  * as the Java `checkForUpdate` did (`prefs.getString(InstallResultReceiver.SKIPPED, "")`).
  *

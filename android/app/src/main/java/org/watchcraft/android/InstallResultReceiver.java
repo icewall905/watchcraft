@@ -12,7 +12,7 @@ import android.widget.Toast;
  * The four strings below are the contract with `app/Updater.kt`, which builds the {@code PendingIntent} and
  * reads the declined version back: they are public so the Kotlin side can name them instead of repeating the
  * literals. {@link #PREFS} moved here from the deleted WebView activity, which was the only thing that named
- * the file before — this receiver is one of the two writers left, so it is where the name belongs now.
+ * the file before — this receiver is the only writer left, so it is where the name belongs now.
  */
 public final class InstallResultReceiver extends BroadcastReceiver {
     /** The action this receiver is addressed with; also the manifest's receiver entry. */
