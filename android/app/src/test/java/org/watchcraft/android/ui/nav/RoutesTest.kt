@@ -97,6 +97,7 @@ class RoutesTest {
         Case(Route.JellyfinLibrary("lib-1"), Patterns.JellyfinLibrary, "jellyfin/library/lib-1", mapOf("id" to "lib-1")),
         Case(Route.JellyfinItem("item-1"), Patterns.JellyfinItem, "jellyfin/item/item-1", mapOf("id" to "item-1")),
         Case(Route.JellyfinPlay("item-1"), Patterns.JellyfinPlay, "jellyfin/play/item-1", mapOf("id" to "item-1")),
+        Case(Route.JellyfinPlay("item-1", 30), Patterns.JellyfinPlay, "jellyfin/play/item-1?start=30", mapOf("id" to "item-1", "start" to "30")),
         Case(Route.Web("/news"), Patterns.Web, "web?path=%2Fnews", mapOf("path" to "/news")),
         Case(Route.Web("/find?q=cats"), Patterns.Web, "web?path=%2Ffind%3Fq%3Dcats", mapOf("path" to "/find?q=cats")),
         Case(Route.Web("/watcher#watch-updates"), Patterns.Web, "web?path=%2Fwatcher%23watch-updates", mapOf("path" to "/watcher#watch-updates")),

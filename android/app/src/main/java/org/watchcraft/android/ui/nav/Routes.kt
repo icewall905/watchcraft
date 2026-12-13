@@ -61,8 +61,11 @@ sealed interface Route {
     /** `/jellyfin/item/{id}` — one Jellyfin item's page (N-19). */
     data class JellyfinItem(val itemId: String) : Route
 
-    /** `/jellyfin/play/{id}` — a Jellyfin play target (N-19). */
-    data class JellyfinPlay(val itemId: String) : Route
+    /**
+     * `/jellyfin/play/{id}?start=` — a Jellyfin film or episode on the native player (N-19). [startSeconds] is the
+     * page's `start`; `null` resumes where Jellyfin remembers.
+     */
+    data class JellyfinPlay(val itemId: String, val startSeconds: Int? = null) : Route
 
     /**
      * Any other page, drawn by the WebView fallback (N-08). [path] is the whole location the page
@@ -108,7 +111,7 @@ internal object Patterns {
     const val Watch = "$WatchBase/{videoId}?t={t}"
     const val JellyfinLibrary = "$JellyfinLibraryBase/{id}"
     const val JellyfinItem = "$JellyfinItemBase/{id}"
-    const val JellyfinPlay = "$JellyfinPlayBase/{id}"
+    const val JellyfinPlay = "$JellyfinPlayBase/{id}?start={start}"
     const val Web = "$WebBase?path={path}"
 }
 
@@ -145,7 +148,11 @@ object Routes {
         }
         is Route.JellyfinLibrary -> withArgument(Patterns.JellyfinLibrary, "id", route.libraryId)
         is Route.JellyfinItem -> withArgument(Patterns.JellyfinItem, "id", route.itemId)
-        is Route.JellyfinPlay -> withArgument(Patterns.JellyfinPlay, "id", route.itemId)
+        is Route.JellyfinPlay -> {
+            val path = withArgument(Patterns.JellyfinPlay, "id", route.itemId)
+            val seconds = route.startSeconds?.takeIf { it >= 0 }
+            if (seconds == null) path.dropQuery() else path.replace("{start}", seconds.toString())
+        }
         is Route.Web -> withArgument(Patterns.Web, "path", route.path)
     }
 
@@ -174,7 +181,10 @@ object Routes {
         )
         Patterns.JellyfinLibrary -> Route.JellyfinLibrary(argument("id").orEmpty())
         Patterns.JellyfinItem -> Route.JellyfinItem(argument("id").orEmpty())
-        Patterns.JellyfinPlay -> Route.JellyfinPlay(argument("id").orEmpty())
+        Patterns.JellyfinPlay -> Route.JellyfinPlay(
+            itemId = argument("id").orEmpty(),
+            startSeconds = argument("start")?.toIntOrNull()?.takeIf { it >= 0 },
+        )
         Patterns.Web -> Route.Web(argument("path").orEmpty())
         else -> null
     }

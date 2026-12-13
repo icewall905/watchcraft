@@ -65,7 +65,8 @@ object WebRouteMapper {
             (route.startSeconds?.takeIf { it >= 0 }?.let { "?t=$it" } ?: "")
         is Route.JellyfinLibrary -> "/jellyfin/library/${encode(route.libraryId)}"
         is Route.JellyfinItem -> "/jellyfin/item/${encode(route.itemId)}"
-        is Route.JellyfinPlay -> "/jellyfin/play/${encode(route.itemId)}"
+        is Route.JellyfinPlay -> "/jellyfin/play/${encode(route.itemId)}" +
+            (route.startSeconds?.takeIf { it >= 0 }?.let { "?start=$it" } ?: "")
         is Route.Web -> route.path
     }
 
@@ -123,7 +124,7 @@ object WebRouteMapper {
             channel != null -> Route.Channel(channel)
             library != null -> Route.JellyfinLibrary(library)
             item != null -> Route.JellyfinItem(item)
-            play != null -> Route.JellyfinPlay(play)
+            play != null -> Route.JellyfinPlay(play, parameter(query, "start")?.toDoubleOrNull()?.toInt()?.takeIf { it >= 0 })
             location == "/find" -> Route.Search(decode(parameter(query, "q")).orEmpty())
             watch != null -> Route.Watch(watch, parameter(query, "t")?.toIntOrNull()?.takeIf { it >= 0 })
             else -> null
@@ -136,7 +137,7 @@ object WebRouteMapper {
      * web page until their ticket lands and adds a line here.
      */
     private fun shipped(route: Route): Boolean = when (route) {
-        Route.Home, is Route.Watch -> true
+        Route.Home, is Route.Watch, is Route.JellyfinPlay -> true
         else -> false
     }
 

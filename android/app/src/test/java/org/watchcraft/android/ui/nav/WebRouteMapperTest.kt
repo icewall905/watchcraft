@@ -98,6 +98,15 @@ class WebRouteMapperTest {
     }
 
     @Test
+    fun `the marquee player reads its start and is native`() {
+        assertEquals(Route.JellyfinPlay("item-1", 0), WebRouteMapper.toRoute("/jellyfin/play/item-1", "start=0"))
+        assertEquals(Route.JellyfinPlay("item-1", 90), WebRouteMapper.toRoute("/jellyfin/play/item-1", "start=90.5"))
+        assertEquals("/jellyfin/play/item-1?start=90", WebRouteMapper.toPath(Route.JellyfinPlay("item-1", 90)))
+        assertEquals(Route.JellyfinPlay("item-1", 0), WebRouteMapper.destination("/jellyfin/play/item-1", "start=0"))
+        assertTrue(WebRouteMapper.isNative("/jellyfin/play/item-1"))
+    }
+
+    @Test
     fun `a resume position that is not a number is ignored`() {
         // A hand-edited or truncated link still plays from the start instead of failing the route.
         assertEquals(Route.Watch("9fA", null), WebRouteMapper.toRoute("/watch/9fA", "t=soon"))

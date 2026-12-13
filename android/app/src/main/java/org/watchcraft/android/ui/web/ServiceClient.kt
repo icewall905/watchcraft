@@ -19,6 +19,9 @@ import org.watchcraft.android.ServerAddress
  * including the strings the error card shows — is the same call, in the same order, with the same state
  * changes as v0.1.29.
  */
+/** Pages under this path play on the app's own player when the kill switch allows it. */
+private const val NATIVE_PLAYER_PREFIX = "/jellyfin/play/"
+
 internal class ServiceClient(private val holder: WebFallbackHolder) : WebViewClient() {
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
@@ -83,6 +86,16 @@ internal class ServiceClient(private val holder: WebFallbackHolder) : WebViewCli
 
     override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
         holder.denyMicrophone()
+        val path = webPathOf(url)
+        val actions = holder.actions
+        if (!isReload && actions.nativeScreens && path.startsWith(NATIVE_PLAYER_PREFIX) && actions.gate.isNative(path) &&
+            ServerAddress.sameOrigin(holder.server, url)
+        ) {
+            // The Marquee's Play is a client-side navigation: step the page back to the film and play natively.
+            view.evaluateJavascript("history.back()", null)
+            actions.onNativePlayer(path, url)
+            return
+        }
         holder.updateLocation(url)
     }
 

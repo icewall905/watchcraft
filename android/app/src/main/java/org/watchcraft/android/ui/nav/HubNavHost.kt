@@ -18,6 +18,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.navArgument
 import org.watchcraft.android.Feature
 import org.watchcraft.android.ui.home.HomeRoute
+import org.watchcraft.android.ui.jellyfin.JellyfinPlayerScreen
 import org.watchcraft.android.ui.theme.HubTheme
 import org.watchcraft.android.ui.video.WatchDeps
 import org.watchcraft.android.ui.video.WatchScreen
@@ -121,7 +122,28 @@ fun HubNavHost(
 
         composable(Patterns.JellyfinLibrary) { ScreenRoute(it, web, actions) }
         composable(Patterns.JellyfinItem) { ScreenRoute(it, web, actions) }
-        composable(Patterns.JellyfinPlay) { ScreenRoute(it, web, actions) }
+        composable(
+            route = Patterns.JellyfinPlay,
+            arguments = listOf(
+                navArgument(ITEM_ID) { type = NavType.StringType },
+                navArgument(START) { type = NavType.StringType; defaultValue = "" },
+            ),
+        ) { entry ->
+            val route = entry.route()
+            val deps = content?.watchDeps
+            val jellyfin = content?.jellyfin
+            if (route !is Route.JellyfinPlay || deps == null || jellyfin == null) {
+                ScreenRoute(entry, web, actions)
+            } else {
+                JellyfinPlayerScreen(
+                    itemId = route.itemId,
+                    startSeconds = route.startSeconds,
+                    deps = deps,
+                    jellyfin = jellyfin,
+                    onExit = { if (!navController.popBackStack()) onWatchClosed() },
+                )
+            }
+        }
 
         composable(
             route = Patterns.Web,
@@ -226,3 +248,5 @@ private const val QUERY = "q"
 private const val VIDEO_ID = "videoId"
 private const val START_SECONDS = "t"
 private const val WEB_PATH = "path"
+private const val ITEM_ID = "id"
+private const val START = "start"

@@ -200,6 +200,11 @@ fun HubShell(
             val query = url.substringAfter('?', "").substringBefore('#').takeIf { it.isNotEmpty() }
             navController.replaceCurrent(nativeRoute(path, query, nativeScreens))
         },
+        onNativePlayer = { path, url ->
+            val query = url.substringAfter('?', "").substringBefore('#').takeIf { it.isNotEmpty() }
+            val route = nativeRoute(path, query, nativeScreens)
+            if (route !is Route.Web) navController.push(route)
+        },
         onChangeServer = { navController.push(Route.Setup) },
         // The Watcher settings page's link (`MainActivity.java:469-481`): the policy in `ui/web` has already
         // refused anything that was not a real click on that page over https at this origin, so this is only

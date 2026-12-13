@@ -452,6 +452,7 @@ private fun HubActivityContent(
                 baseUrl = live.http.baseUrl.toString(),
                 profileId = profileId,
                 watchDeps = container.watchDeps(live),
+                jellyfin = live.jellyfin,
                 warmVideo = { id, force ->
                     Log.d("HubPlay", "warm $id force=$force")
                     warmer?.warm(id, force)
@@ -598,6 +599,7 @@ private fun rememberWebSurface(
                 gate = NativeRouteGate { candidate -> WebRouteMapper.isNative(candidate) },
                 onLocationChanged = { reported -> actions.onLocationChanged(reported.location) },
                 onNativeRoute = { nativePath, url -> actions.onNativeRoute(nativePath, url) },
+                onNativePlayer = { nativePath, url -> actions.onNativePlayer(nativePath, url) },
                 onChangeServer = actions.onChangeServer,
                 onWatcherLink = { action, url -> actions.onWatcherLink(action, url) },
                 onLaunchUpdateCheck = actions.onLaunchUpdateCheck,

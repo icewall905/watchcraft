@@ -2,6 +2,7 @@ package org.watchcraft.android.ui.nav
 
 import org.watchcraft.android.data.FeedRepository
 import org.watchcraft.android.data.HistoryRepository
+import org.watchcraft.android.data.JellyfinRepository
 import org.watchcraft.android.ui.video.WatchDeps
 
 /**
@@ -34,4 +35,6 @@ class HubContent(
     val profileId: Long?,
     val watchDeps: WatchDeps,
     val warmVideo: (videoId: String, force: Boolean) -> Unit = { _, _ -> },
+    /** The Marquee's calls, for its native player; `null` leaves `/jellyfin/play` to the page. */
+    val jellyfin: JellyfinRepository? = null,
 )

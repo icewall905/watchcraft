@@ -154,6 +154,8 @@ data class JfCaps(
     val surround: Boolean,
     val hdr: Boolean,
     val max_height: Int,
+    /** The app's own Media3 player: the server then direct-plays Matroska and in-file subtitles too. */
+    val native: Boolean = false,
 )
 
 /**
@@ -190,6 +192,17 @@ data class JfPlay(
     val audio_index: Int? = null,
     val subtitle_index: Int? = null,
     val transcode_reasons: List<String>,
+    /** The source's picture; `framerate` is what the TV's refresh rate is matched to. Older servers omit it. */
+    val video: JfVideoFormat? = null,
     val item: JfItem,
     val next: JfItem? = null,
+)
+
+/** `JfPlay.video`: the source video stream as Jellyfin describes it. */
+@Serializable
+data class JfVideoFormat(
+    val width: Int? = null,
+    val height: Int? = null,
+    val codec: String? = null,
+    val framerate: Double? = null,
 )

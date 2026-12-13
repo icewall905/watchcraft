@@ -22,6 +22,12 @@ data class WebActions(
      * it was followed from — a `/watch/{id}?t=` link carries the resume position the player must start at.
      */
     val onNativeRoute: (path: String, url: String) -> Unit = { _, _ -> },
+    /**
+     * The page moved itself to a path with a native player (The Marquee's Play, a client-side navigation no
+     * `shouldOverrideUrlLoading` sees). The page has already gone back; the player is pushed over it, so Back
+     * returns to the film's page.
+     */
+    val onNativePlayer: (path: String, url: String) -> Unit = { _, _ -> },
     /** "Change server": show the address screen. */
     val onChangeServer: () -> Unit = {},
     /**

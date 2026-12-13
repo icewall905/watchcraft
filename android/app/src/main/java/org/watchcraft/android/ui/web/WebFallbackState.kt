@@ -102,6 +102,7 @@ internal data class WebFallbackActions(
     val gate: NativeRouteGate = NativeRouteGate.WebOnly,
     val onLocationChanged: (WebLocation) -> Unit = {},
     val onNativeRoute: (path: String, url: String) -> Unit = { _, _ -> },
+    val onNativePlayer: (path: String, url: String) -> Unit = { _, _ -> },
     val onChangeServer: () -> Unit = {},
     val onWatcherLink: (action: WatcherLinkAction, url: String) -> Unit = { _, _ -> },
     val onLaunchUpdateCheck: () -> Unit = {},
