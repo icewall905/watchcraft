@@ -164,7 +164,7 @@ fun HubShell(
      * a header and a lit rail over a video is the thing that looks wrong at ten feet. Back is unaffected — it is
      * the screen's own `BackHandler` first, then this shell's (see the screen's key map).
      */
-    val fullscreen = current is Route.Watch
+    val fullscreen = fillsWindow(current, location)
 
     /**
      * A navigation the shell initiates — a rail button, a bottom-bar slot, the bell.
@@ -402,3 +402,13 @@ private fun HeaderButton(icon: String, description: String, onClick: () -> Unit)
 
 private val HeaderHeight = 52.dp
 private val HeaderButtonSize = 48.dp
+
+/**
+ * Whether [route] (at the page's own [location]) takes the whole window: the native player, and The Marquee's
+ * web player (`/jellyfin/play/…`), which never asks the WebView for fullscreen and otherwise played inside the
+ * header and the rail on a television.
+ */
+internal fun fillsWindow(route: Route?, location: String): Boolean =
+    route is Route.Watch || route is Route.JellyfinPlay || location.startsWith(JELLYFIN_PLAYER_PATH)
+
+private const val JELLYFIN_PLAYER_PATH = "/jellyfin/play/"
