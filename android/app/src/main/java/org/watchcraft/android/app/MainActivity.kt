@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -44,6 +45,7 @@ import org.watchcraft.android.ui.web.NativeRouteGate
 import org.watchcraft.android.ui.web.SetupScreen
 import org.watchcraft.android.ui.web.WebFallbackHandle
 import org.watchcraft.android.ui.web.WebFallbackScreen
+import org.watchcraft.android.data.WebViewProfileHint
 import kotlinx.coroutines.launch
 
 /**
@@ -219,6 +221,13 @@ private fun HubActivityContent(
     val menus = rememberHubMenuController()
     val navigator = rememberHubNavigator()
     val handle = remember { WebFallbackHandle() }
+
+    // Open mode has no profile cookie, so the page's own bt.profile is the answer; attached before the page
+    // exists on purpose, because the reader looks the WebView up on each read.
+    DisposableEffect(handle) {
+        container.activeProfile.attach(WebViewProfileHint { handle.webView() })
+        onDispose { container.activeProfile.attach(null) }
+    }
     val surface = rememberWebSurface(server = server, nativeScreens = known.nativeScreens, handle = handle)
 
     // What the native destinations read: the container's repositories, the profile the feed is shaped for, and the

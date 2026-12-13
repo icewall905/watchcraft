@@ -1,90 +1,118 @@
 package org.watchcraft.android.data
 
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import org.watchcraft.android.net.CookieStore
 
 /**
- * Who is watching, read from the cookies the WebView already wrote.
+ * Who is watching, as far as the native half of the app is allowed to know it.
  *
- * The web app is what signs this device in and what picks a profile, and it keeps all of it in cookies the
- * native client sends anyway: the session (`wc_s_<public id>`, `backend/bt/auth.py`), the active account
- * (`wc_active`, `docs/ACCOUNTS.md`) and a mirror of the chosen profile
- * (`wc_profile_<account public id>=<profile id>`, `setProfileCookie` in `frontend/src/lib/api.ts:68`, plain
- * because media tags cannot send a header). Reading them through [CookieStore] — the same store
- * `WebViewCookieJar` sends to the server — is therefore the whole job of this object: nothing here writes a
- * cookie, and nothing invents a profile the web did not choose.
+ * The Hub has two modes and they answer this question in different places, so this object does two different
+ * things rather than one thing that is wrong for the other mode.
  *
- * ### What it answers
+ * ### Accounts mode — the server's answer, so no answer from here
  *
- * [activeProfileId] is the value `X-Profile-Id` must carry (`HubHeadersInterceptor`, `backend/bt/access.py:46`),
- * resolved in the web's own order:
+ * A `wc_s_<public id>` cookie means an account is signed in ([signedIn]). The server already resolves which
+ * profile that is, from cookies the page wrote: it picks the session (`wc_active` when it names a live session,
+ * else the first live one, `backend/bt/accounts.py:149-161`), then reads that session's
+ * `wc_profile_<public id>` cookie and falls back to the account's first profile
+ * (`profile_id` in `backend/bt/access.py:58-66`).
  *
- * 1. the profile of the **active** account: `wc_profile_<wc_active>`, or the only signed-in account when
- *    `wc_active` is missing or names an account with no session left — the same order `accounts.resolve` uses
- *    (`wc_active` first, then any valid session). In accounts mode this is the *only* source: a remembered
- *    profile id may belong to another account, and sending it would turn a working session into a
- *    `404 profile not found`;
- * 2. else, when there is no session cookie at all — open mode, or a fresh install that has not been through the
- *    web's sign-in yet — the profile this device remembered ([bind]'s `fallbackProfileId`, the DataStore value
- *    N-06 keeps), so a device migrated from the old shell keeps its profile;
- * 3. else `null`: no cookie, nothing remembered, and the server picks (open mode's default profile, and what a
- *    header-less request means to `profile_id` anyway).
+ * **So this class sends no `X-Profile-Id` in accounts mode** ([activeProfileId] is `null`), and passes no
+ * `X-Account` either. Sending one would mean re-deriving that answer on the client, and the client cannot: it
+ * cannot tell a live session from a revoked one, so a wrong id is a `404 profile not found` the user can see —
+ * the dead end this class exists to avoid — while the right one can only ever repeat what the server already
+ * says. The page's choice and the native requests therefore agree by construction, because they are the same
+ * two cookies.
  *
- * A `wc_profile_<account>` whose account has no `wc_s_<account>` is ignored: it is a leftover of a sign-out, and
- * sending it would only earn a `404 profile not found` for a profile the active account does not own.
+ * ### Open mode — the page's `localStorage`, read through the WebView
  *
- * ### When it reads
+ * With no account the page writes no profile cookie at all (`setProfileCookie` returns early,
+ * `frontend/src/lib/api.ts:69-71`); its choice is `localStorage['bt.profile']`. That is state inside the
+ * WebView, so it is read through [PageProfileHint] — the shell attaches the retained page's reader with
+ * [attach] as soon as it has one — and that value becomes `X-Profile-Id` ([activeProfileId]). The value is also
+ * published as [pageProfile] so the container can remember it in `Settings.activeProfileId`; the remembered
+ * value is what a launch answers when it has no page to ask yet, and [refresh] prefers the page whenever the page
+ * can answer.
  *
- * [bind] reads once, and [refresh] reads again when asked — never per request. `OkHttp` asks on its own threads
- * for every thumbnail and every JSON call, and a cookie read is a `CookieManager` call, so the interceptor uses
- * [current] (memory) and the shell calls [refresh] when a native route gains focus (`ui/nav`'s `AuthGate`). A
- * profile switched inside the WebView is then what the native home shows on the next navigation, with no
- * restart.
+ * Nothing is invented in either mode. With no hint and nothing remembered, [activeProfileId] is `null` — the
+ * server would then answer for its lowest-id profile — and the shell's gate (`ui/nav/AuthGate`) keeps native
+ * screens shut and shows the page instead, which is the only thing that can say who is watching. A device that
+ * has never opened the page is exactly the case where the page's own first choice would have been that same
+ * default, so nothing is lost by asking; a household that *has* chosen is never served a different profile.
+ *
+ * ### Reading, and when
+ *
+ * [refresh] suspends and does both of its reads off the calling thread ([io]): the cookie store is a
+ * `CookieManager` call, which is the same reason the rest of the app only touches it from OkHttp's threads, and
+ * the page read is a `WebView` round trip. The interceptor never calls it: `OkHttp` asks [current] for every
+ * request, and that is an in-memory read. The shell refreshes when a native route gains focus and when the app
+ * comes back to the foreground, so a choice made in the page is what the next screen and the next request use.
  *
  * ### The one-shot refusal
  *
- * [markUnauthorized] is the app's single place to record "an API call came back 401". [unauthorized] is a flow
- * so the shell can send the viewer to the web's sign-in and picker, and it clears itself as soon as the cookies
- * change — signing in writes a new `wc_s_` token, picking a profile writes a new `wc_profile_` — which is
- * exactly the condition for letting a native screen try again. Comparing the whole cookie header rather than
- * the profile id matters: a viewer who signs back in and picks the same profile must still be let through.
+ * [markUnauthorized] is where the app records that an API call came back `401` (`net/ApiResult.kt` calls it).
+ * [unauthorized] clears itself as soon as the cookies change — signing in writes a new `wc_s_` token, picking a
+ * profile writes a new `wc_profile_` — comparing the whole cookie header rather than the profile id, so a viewer
+ * who signs back in and picks the same profile is still let through.
  *
  * @param store the WebView's cookie store: `WebViewCookieStore` on the device, `FakeCookieStore` in the JVM
  *   tests. It is asked for the Hub's origin only, the one origin `WebViewCookieJar` sends cookies to.
+ * @param io where [refresh] does its reading. `Dispatchers.IO` in the app; a test dispatcher, or a named
+ *   single-thread executor, in the JVM tests.
  */
-class ActiveProfile(private val store: CookieStore) {
+class ActiveProfile(
+    private val store: CookieStore,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+) {
 
     private val _activeProfileId = MutableStateFlow<Long?>(null)
 
     /**
-     * What `X-Profile-Id` must carry right now: the profile the WebView's cookie names for the active account,
-     * the remembered profile while this device has no session, or `null` — see the class KDoc for that order. A
-     * [StateFlow], so the shell and the screens follow a switch without polling.
+     * The value `X-Profile-Id` must carry, or `null` when the app must not send one: always in accounts mode (the
+     * server resolves it from the same cookies), and in open mode until the page or the remembered value says
+     * which profile is showing. A [StateFlow], so the shell and the screens follow a switch without polling.
      */
     val activeProfileId: StateFlow<Long?> = _activeProfileId.asStateFlow()
 
     private val _signedIn = MutableStateFlow(false)
 
     /**
-     * Whether the WebView holds a session at all (`wc_s_<public id>`): that is how the gate tells a server in
-     * accounts mode from one in open mode, where there is no account and no profile cookie.
+     * Whether the WebView holds a session at all (`wc_s_<public id>`), i.e. whether this server is in accounts
+     * mode. Cookie *presence* is all the client can honestly know: whether the session is still valid is the
+     * server's answer, which arrives as a `401` ([unauthorized]).
      */
     val signedIn: StateFlow<Boolean> = _signedIn.asStateFlow()
 
+    private val _pageProfile = MutableStateFlow<Long?>(null)
+
+    /**
+     * The profile the page's own `localStorage` names, or `null` when it has not answered (no page yet, accounts
+     * mode, or no stored choice). Published so the container can remember it for the next launch; the app itself
+     * reads [activeProfileId], which falls back to that remembered value.
+     */
+    val pageProfile: StateFlow<Long?> = _pageProfile.asStateFlow()
+
     private val _unauthorized = MutableStateFlow(false)
 
-    /** True from a `401` until the WebView's cookies change: the shell's reason to open the web's `/welcome`. */
+    /** True from a `401` until the WebView's cookies change: the shell's reason to show the page again. */
     val unauthorized: StateFlow<Boolean> = _unauthorized.asStateFlow()
 
     @Volatile
     private var origin: HttpUrl? = null
 
     @Volatile
-    private var fallback: Long? = null
+    private var remembered: Long? = null
+
+    @Volatile
+    private var hint: PageProfileHint = PageProfileHint.None
 
     /**
      * The cookie header as it was when [markUnauthorized] was called; `null` before any `401`. A refresh clears
@@ -94,53 +122,66 @@ class ActiveProfile(private val store: CookieStore) {
     private var rejectedAt: String? = null
 
     /**
-     * Points this object at the server the client was just built for and at the profile the settings remember,
-     * then reads the cookie once.
+     * Hands this object the retained page's `localStorage` reader, or `null` when the shell has no page (any more).
      *
-     * Called from the container's wiring on every settings emission, so a server change, a migrated profile or a
+     * Called once by the shell, with a reader that looks the page up per read: a page created later — the WebView
+     * is built lazily, on the first web route — is picked up without another call. Until then the reader answers
+     * `null`, which is [PageProfileHint.None]'s answer too: open mode simply has no hint, and the gate treats
+     * that as "show the page", never as "guess a profile".
+     */
+    fun attach(hint: PageProfileHint?) {
+        this.hint = hint ?: PageProfileHint.None
+    }
+
+    /**
+     * Points this object at the server the client was just built for and at the profile this device remembered,
+     * then reads once.
+     *
+     * Called from the container's wiring on every settings emission, so a server change, a remembered profile or a
      * freshly imported preference all land here. Returns `this`, which is what keeps the container's call to
      * `AppNetwork.install` one expression.
      *
      * @param server the saved origin (`https://hub.example`), or `null` while this device has none.
-     * @param fallbackProfileId the DataStore value (`Settings.activeProfileId`): the answer while this device has
-     *   no session cookie, i.e. before the web has signed it in.
+     * @param rememberedProfileId the DataStore value (`Settings.activeProfileId`): the page's own choice, as read
+     *   on an earlier launch. It is only used in open mode and only when the page cannot answer now.
      */
-    @Synchronized
-    fun bind(server: String?, fallbackProfileId: Long?): ActiveProfile {
+    suspend fun bind(server: String?, rememberedProfileId: Long?): ActiveProfile {
         origin = server?.toHttpUrlOrNull()
-        fallback = fallbackProfileId
+        remembered = rememberedProfileId
         refresh()
         return this
     }
 
     /**
-     * Re-reads the WebView's cookies now and publishes what they say: [activeProfileId], [signedIn] and — when
-     * the cookies changed since a `401` — [unauthorized] back to false.
+     * Reads the cookies (and, in open mode, the page) and publishes what they say: [activeProfileId],
+     * [signedIn], [pageProfile] and — when the cookies changed since a `401` — [unauthorized] back to false.
      *
-     * @return the resolved profile id, the same value [current] answers afterwards.
+     * @return the value [current] answers afterwards.
      */
-    @Synchronized
-    fun refresh(): Long? {
+    suspend fun refresh(): Long? = withContext(io) {
         val header = cookieHeader()
-        val cookies = cookiesOf(header)
         if (_unauthorized.value && header != rejectedAt) {
             _unauthorized.value = false
             rejectedAt = null
         }
-        _signedIn.value = cookies.signedIn
-        // Accounts mode answers from the cookie alone (see the class KDoc): the remembered value is a fallback for
-        // a device the web has not signed in yet, not a guess about which profile an account owns.
-        val resolved = if (cookies.signedIn) cookies.profileId else fallback
+        val signedIn = sessionsOf(header).isNotEmpty()
+        _signedIn.value = signedIn
+        // Accounts mode: the server resolves the profile from these same cookies, so the client sends nothing.
+        // Open mode: the page's own answer, else what this device remembered from the last time the page answered.
+        // With no server there is no page to ask either, so nothing is read at all.
+        val fromPage = if (signedIn || origin == null) null else pageHint()
+        val resolved = if (signedIn) null else fromPage ?: remembered
+        _pageProfile.value = fromPage
         _activeProfileId.value = resolved
-        return resolved
+        resolved
     }
 
-    /** The profile to send *without* touching the cookie store: the in-memory answer, for the request headers. */
+    /** The header value to send *without* reading anything: the in-memory answer, for `OkHttp`'s threads. */
     fun current(): Long? = _activeProfileId.value
 
     /**
      * Records that an API call came back `401`: the session is gone and a native screen must not be shown until
-     * the web has signed the device in again. Cleared by the next [refresh] that sees different cookies.
+     * the page has signed the device in again. Cleared by the next [refresh] that sees different cookies.
      */
     @Synchronized
     fun markUnauthorized() {
@@ -148,66 +189,40 @@ class ActiveProfile(private val store: CookieStore) {
         _unauthorized.value = true
     }
 
+    private suspend fun pageHint(): Long? = try {
+        hint.read()
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (failed: Exception) {
+        // A page that cannot answer is no hint, not a failed screen: `PageProfileHint` promises not to throw, and
+        // an implementation that does anyway must not take the app's session state down with it.
+        null
+    }
+
     private fun cookieHeader(): String? = origin?.let { store.cookieHeader(it) }
 }
 
 /**
- * The three cookie families this app reads, split out of one request `Cookie` header.
+ * The accounts this device holds a session cookie for, from one request `Cookie` header
+ * (`"wc_s_a=tok; wc_active=a"` → `{a}`).
  *
- * @property sessions the public ids of the accounts with a non-empty `wc_s_<public id>`.
- * @property active the `wc_active` value, when the cookie is there and not empty.
- * @property profiles account public id → profile id, from `wc_profile_<public id>`.
- */
-private data class Cookies(
-    val sessions: Set<String>,
-    val active: String?,
-    val profiles: Map<String, Long>,
-) {
-    val signedIn: Boolean get() = sessions.isNotEmpty()
-
-    /** The account the server itself would resolve: the active one when it is signed in here, else the only one. */
-    val account: String? get() = active?.takeIf(sessions::contains) ?: sessions.singleOrNull()
-
-    /** The profile of [account], or `null` when the web has not picked one for it (yet). */
-    val profileId: Long? get() = account?.let(profiles::get)
-}
-
-/**
- * Splits a request `Cookie` header (`"wc_s_a=tok; wc_active=a; wc_profile_a=7"`) into [Cookies].
+ * Only the session cookies are parsed at all, because they are the only ones this class still needs: they answer
+ * "accounts mode or not", which decides whether `X-Profile-Id` is the page's business (open mode) or the
+ * server's (accounts mode, `backend/bt/access.py:58-66`). `wc_active` and `wc_profile_<account>` are read by the
+ * server, from the same jar, and deliberately not mirrored here.
  *
- * A malformed pair, an empty value and a profile id that is not a number are dropped rather than guessed at: all
- * this object has to answer is "what did the web choose", and a value it cannot read is a value it must not
- * send.
+ * A malformed pair and an empty value are dropped rather than guessed at.
  */
-private fun cookiesOf(header: String?): Cookies {
-    val pairs = header.orEmpty().split(';').mapNotNull { pair ->
+private fun sessionsOf(header: String?): Set<String> = header.orEmpty()
+    .split(';')
+    .mapNotNull { pair ->
         val trimmed = pair.trim()
         val name = trimmed.substringBefore('=', missingDelimiterValue = "")
-        if (name.isEmpty()) return@mapNotNull null
-        name to trimmed.substringAfter('=')
+        if (!name.startsWith(SESSION_COOKIE)) return@mapNotNull null
+        val account = name.removePrefix(SESSION_COOKIE)
+        account.takeIf { it.isNotEmpty() && trimmed.substringAfter('=').isNotEmpty() }
     }
-    val active = pairs.lastOrNull { it.first == ACTIVE_COOKIE }?.second?.ifEmpty { null }
-    val sessions = pairs
-        .filter { it.first.startsWith(SESSION_COOKIE) && it.second.isNotEmpty() }
-        .map { it.first.removePrefix(SESSION_COOKIE) }
-        .filter { it.isNotEmpty() }
-        .toSet()
-    val profiles = pairs
-        .filter { it.first.startsWith(PROFILE_COOKIE) }
-        .mapNotNull { (name, value) ->
-            val account = name.removePrefix(PROFILE_COOKIE)
-            val profile = value.toLongOrNull()
-            if (account.isEmpty() || profile == null) null else account to profile
-        }
-        .toMap()
-    return Cookies(sessions, active, profiles)
-}
+    .toSet()
 
 /** `SESSION_COOKIE` in `backend/bt/accounts.py:27`: one httponly session per signed-in account. */
 private const val SESSION_COOKIE = "wc_s_"
-
-/** `ACTIVE_COOKIE` in `backend/bt/accounts.py:28`: the account the client is acting as. */
-private const val ACTIVE_COOKIE = "wc_active"
-
-/** `PROFILE_COOKIE` in `backend/bt/accounts.py:29`: the profile the web app picked, for header-less requests. */
-private const val PROFILE_COOKIE = "wc_profile_"

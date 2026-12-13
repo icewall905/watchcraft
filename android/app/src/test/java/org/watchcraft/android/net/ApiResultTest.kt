@@ -66,13 +66,18 @@ class ApiResultTest {
 
     @Test
     fun aSessionScoped401IsRecordedBeforeTheCallerSeesIt() = runBlocking {
-        var recorded = 0
-        ApiResult.onUnauthorized { recorded++ }
+        // Order, not state afterwards: by the time `apiCall` hands the result back, the listener must already have
+        // run — otherwise the shell could draw a frame of the dead session's screen before it hears about it.
+        val events = mutableListOf<String>()
+        ApiResult.onUnauthorized { events += "listener" }
         val server = startServer()
         server.enqueue(json("""{"detail":"auth required"}""", code = 401))
 
-        assertEquals(ApiResult.Unauthorized, apiCall { api(server).status() })
-        assertEquals(1, recorded)
+        val result = apiCall { api(server).status() }
+        events += "caller"
+
+        assertEquals(ApiResult.Unauthorized, result)
+        assertEquals(listOf("listener", "caller"), events)
     }
 
     @Test

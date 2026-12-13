@@ -42,16 +42,15 @@ internal val Context.settingsDataStore: DataStore<Preferences> by preferencesDat
  *
  * ### Where the profile comes from
  *
- * `X-Profile-Id` is [activeProfile]: `wc_profile_<account>` from the WebView's cookie, with
- * [Settings.activeProfileId] as the fallback, so a profile switched inside the page is what the next native
- * request carries and a fresh install without a web session still behaves. [wire] binds it to each settings
- * snapshot and hands the same object to [AppNetwork.install], whose interceptor reads it in memory.
+ * [activeProfile] answers it, in the two shapes the server has: in accounts mode no header is sent at all (the
+ * server resolves the same `wc_active` and `wc_profile_` cookies the page wrote, `backend/bt/access.py:58-66`); in
+ * open mode `X-Profile-Id` is the profile the page stores in `localStorage['bt.profile']`, read through the
+ * retained WebView (`data/PageProfileHint.kt`) and remembered here in [Settings.activeProfileId] so the next
+ * launch does not need the page to answer before it can draw a feed.
  *
- * ### What is still somebody else's
- *
- * Composing `ui/nav`'s `HubAuthGate` around the shell's screens, and recording a `401` through
- * [ActiveProfile.markUnauthorized] where `net` maps one: those two lines are what hand a viewer with no profile,
- * or a lost session, to the web's `/welcome`.
+ * [wire] binds it to each settings snapshot and hands the same object to [AppNetwork.install], whose interceptor
+ * reads its in-memory answer. The page's reader is attached by the shell (`ActiveProfile.attach`), because the
+ * WebView outlives this container's reach — see [rememberPageProfile] for the remembering half.
  *
  * Constructing the container does no disk work: DataStore opens its file on the first read inside
  * [appScope], and the legacy preferences are opened inside [settingsReady].
@@ -68,8 +67,9 @@ class AppContainer(context: Context) {
     val settings = SettingsStore(context.settingsDataStore)
 
     /**
-     * Who is watching, as the WebView's cookies say: `wc_profile_<account>`, with the DataStore value as the
-     * fallback. One instance for the process, because two would disagree the moment the web switches a profile —
+     * Who is watching: no header in accounts mode (the server resolves it), the page's own `localStorage` choice in
+     * open mode, with [Settings.activeProfileId] as the value this device remembered from the last time the page
+     * answered. One instance for the process, because two would disagree the moment the page switches a profile —
      * [wire] binds it to every settings snapshot and [network] stamps its in-memory answer on each request, and
      * `ui/nav`'s gate reads the same flows.
      */
@@ -127,6 +127,23 @@ class AppContainer(context: Context) {
     }
 
     /**
+     * Remembers the profile the page has chosen, in open mode, so a launch that has no page to ask yet still
+     * draws the right feed: [ActiveProfile.pageProfile] emits when a refresh reads `localStorage['bt.profile']`
+     * through the WebView, and this writes it to [Settings.activeProfileId] — the key that also fed the header
+     * before this existed.
+     *
+     * Only a value the page actually gave is written, and only when it is new: the store's own emission re-enters
+     * [wire] once with nothing left to change. In accounts mode `pageProfile` is always `null`, so nothing is
+     * written at all.
+     */
+    private val rememberPageProfile: Job = appScope.launch {
+        settingsReady.join()
+        activeProfile.pageProfile.collect { chosen ->
+            if (chosen != null && chosen != settings.current().activeProfileId) settings.setActiveProfile(chosen)
+        }
+    }
+
+    /**
      * Coil's singleton loader, over [network]. Called from `HubApp.onCreate`, because it has to exist before the
      * first card composes and has to outlive any Activity.
      */
@@ -169,8 +186,9 @@ class AppContainer(context: Context) {
         // `MainActivity.java:130`: the migrated address is written back, so the next launch reads the canonical
         // one. Only a real difference is written — this re-enters here once with nothing left to change.
         setting.stored?.let { migrated -> settings.setServer(migrated) }
-        // The profile the client stamps as `X-Profile-Id`: the WebView's `wc_profile_<account>` cookie, with the
-        // DataStore value as the fallback, bound to the origin this client is about to be built for.
+        // Who is watching, bound to the origin this client is about to be built for: the page's choice in open
+        // mode, nothing at all in accounts mode (the server reads those cookies itself), and the remembered value
+        // while the page has not answered yet.
         val client = network.install(
             context,
             setting.origin,

@@ -29,10 +29,12 @@ import org.watchcraft.android.net.WebViewCookieStore
  *   (the documented contract of `ui/common`'s `imageLoader` parameter: one cookie jar, one connection pool, one
  *   50 MB disk cache). The client is the auth: `/api/thumb/{id}` is served to the session cookies the WebView
  *   created.
- * - **`X-Profile-Id` is the WebView's answer.** The interceptor reads the [ActiveProfile] the container installs
- *   ([install]), not a value copied into a field: the profile is the one the web app's `wc_profile_<account>`
- *   cookie names, so a profile switched inside the WebView is what the next native request carries, with no
- *   restart. `data/ActiveProfile.kt` owns the cookie reading and the DataStore fallback.
+ * - **`X-Profile-Id` is the page's answer, and only in open mode.** The interceptor reads the [ActiveProfile] the
+ *   container installs ([install]), never a value copied into a field, so a profile switched in the page is what
+ *   the next native request carries without a restart. With accounts on the server, that answer is deliberately
+ *   `null`: the server resolves the profile from the same `wc_active`/`wc_profile_` cookies the page wrote
+ *   (`backend/bt/access.py:58-66`), and a client-side copy could only be a duplicate or a 404.
+ *   `data/ActiveProfile.kt` owns the reading.
  */
 object AppNetwork {
 
@@ -50,8 +52,8 @@ object AppNetwork {
     private var liveApi: HubApi? = null
 
     /**
-     * Who is watching, as the WebView's cookie names it: [install]'s profile, read on OkHttp's threads from
-     * memory only, exactly as `HubHttpConfig.profileId` requires.
+     * Who is watching, as far as the app may say: [install]'s profile, read on OkHttp's threads from memory only,
+     * exactly as `HubHttpConfig.profileId` requires. `null` in accounts mode, where the server decides.
      */
     @Volatile
     private var profile: ActiveProfile? = null
@@ -77,8 +79,9 @@ object AppNetwork {
      * scope and base URL), the same one only takes the new [activeProfile].
      *
      * @param origin the canonical saved origin (`https://hub.example`), or `null` when there is none yet.
-     * @param activeProfile who is watching, already bound to this origin and to the DataStore value by the
-     *   container (`ActiveProfile.bind`); its in-memory answer is what every request stamps as `X-Profile-Id`.
+     * @param activeProfile who is watching, already bound to this origin and to the remembered value by the
+     *   container (`ActiveProfile.bind`); its in-memory answer is what every request stamps as `X-Profile-Id` —
+     *   a profile in open mode, and nothing at all in accounts mode, where the server resolves it.
      * @return the live client, or `null` when there is no usable server — the caller builds the repositories
      *   over exactly the instance it hands back, so the client and the repositories cannot disagree.
      */
@@ -100,9 +103,8 @@ object AppNetwork {
             versionName = BuildConfig.VERSION_NAME,
             cookieStore = WebViewCookieStore(),
             profileId = { profile?.current() },
-            // The active account is the `wc_active` cookie the web app writes; `ActiveProfile` follows it to
-            // pick the profile, so an `X-Account` header would only pin a tab's choice from a cookie that is
-            // already the server's first answer (`accounts.resolve`).
+            // `wc_active` is the page's own account choice and the server's first answer (`accounts.resolve`), so
+            // an `X-Account` header would only pin a native screen to a tab-style override the app does not have.
             account = { null },
             cacheDir = context.applicationContext.cacheDir,
         )

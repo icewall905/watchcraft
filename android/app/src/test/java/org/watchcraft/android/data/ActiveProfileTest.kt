@@ -1,5 +1,9 @@
 package org.watchcraft.android.data
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.test.runTest
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -7,180 +11,184 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
+import org.watchcraft.android.net.CookieStore
 import org.watchcraft.android.net.FakeCookieStore
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicReference
 
 /**
- * Who is watching, as the WebView's cookies tell it.
+ * Who is watching, from the two places the answer actually lives.
  *
- * Every case here is one cookie jar the page can leave behind, written the way the page writes it: the session
- * cookies from `POST /auth/login` (`backend/bt/auth.py`), `wc_active` from `/auth/switch`, and the plain
- * `wc_profile_<account>` that `setProfileCookie` (`frontend/src/lib/api.ts:68`) sets on a profile switch. The
- * store is [FakeCookieStore], so this is the same reader the device uses — `CookieManager` behind
- * `WebViewCookieStore` — without Android.
+ * Accounts mode: the server resolves it from the cookies (`backend/bt/access.py:58-66`), so the app sends no
+ * `X-Profile-Id` at all — the tests below pin "no header" for every cookie shape an account can leave behind,
+ * including the two-sessions case that used to resolve to `null` and bounce the viewer to the page.
+ *
+ * Open mode: the page's `localStorage['bt.profile']` through [PageProfileHint], with `Settings.activeProfileId`
+ * (passed to [ActiveProfile.bind]) as what a launch remembers from the last time the page answered. The hint is a
+ * fake here, so both halves are the same code the device runs, without a WebView.
  */
 class ActiveProfileTest {
 
     private val server = "https://hub.example".toHttpUrl()
     private val store = FakeCookieStore()
-    private var profile = ActiveProfile(store)
+    private val hint = FakeHint()
 
     @Before
-    fun resetJar() {
-        profile = ActiveProfile(store)
+    fun reset() {
+        hint.value = null
+        hint.reads = 0
     }
+
+    private fun profile(): ActiveProfile = ActiveProfile(store, Dispatchers.Unconfined).also { it.attach(hint) }
 
     /** One `Set-Cookie`, as the page leaves it: name and value, scoped to the whole Hub. */
     private fun cookie(name: String, value: String) {
         store.setCookie(server, "$name=$value; Path=/")
     }
 
-    /** A signed-in account: its session cookie and, when it has picked one, its profile cookie. */
-    private fun signIn(publicId: String, profileId: Long? = null) {
+    private fun signIn(publicId: String) {
         cookie("wc_s_$publicId", "token-$publicId")
-        if (profileId != null) cookie("wc_profile_$publicId", profileId.toString())
     }
 
-    private fun bind(fallback: Long? = null): ActiveProfile = profile.bind("https://hub.example", fallback)
-
-    // ---- open mode: no account, no profile cookie ------------------------------------------------
+    // ---- accounts mode: the server's answer, so no header from here -----------------------------------
 
     @Test
-    fun `open mode has no session and no profile, and does not invent one`() {
-        bind()
+    fun `an account signed in sends no profile header`() = runTest {
+        signIn("acct1")
+        cookie("wc_profile_acct1", "7")
+
+        val profile = profile().bind("https://hub.example", null)
+
         assertNull(profile.activeProfileId.value)
+        assertTrue(profile.signedIn.value)
+    }
+
+    @Test
+    fun `two sessions and an unknown active cookie still send no header`() = runTest {
+        // The case the reviewer caught: `accounts.resolve` falls back to the first live session
+        // (`backend/bt/accounts.py:149-161`), so the server serves happily; the app must not invent an id here and
+        // must not send the viewer to the page either (that is `AuthGateTest`'s half of this case).
+        signIn("ada")
+        signIn("bo")
+        cookie("wc_active", "carol")
+
+        val profile = profile().bind("https://hub.example", null)
+
+        assertNull(profile.activeProfileId.value)
+        assertTrue(profile.signedIn.value)
+    }
+
+    @Test
+    fun `the page's hint is not consulted in accounts mode`() = runTest {
+        signIn("acct1")
+        hint.value = 5
+
+        val profile = profile().bind("https://hub.example", null)
+
+        assertEquals(0, hint.reads)
+        assertNull(profile.activeProfileId.value)
+        assertNull(profile.pageProfile.value)
+    }
+
+    @Test
+    fun `a remembered profile is not stamped onto an account`() = runTest {
+        signIn("acct1")
+
+        val profile = profile().bind("https://hub.example", rememberedProfileId = 12)
+
+        assertNull(profile.activeProfileId.value)
+    }
+
+    // ---- open mode: the page's choice, read through the bridge ---------------------------------------
+
+    @Test
+    fun `open mode with no page yet knows no profile`() = runTest {
+        // No session cookie and no hint: the server would answer for its lowest-id profile. The app must say it
+        // does not know rather than send a guess (`AuthGate` keeps native screens shut in this state).
+        val profile = profile().bind("https://hub.example", null)
+
+        assertNull(profile.activeProfileId.value)
+        assertFalse(profile.signedIn.value)
+        assertNull(profile.pageProfile.value)
+    }
+
+    @Test
+    fun `open mode sends the profile the page stores`() = runTest {
+        hint.value = 5
+
+        val profile = profile().bind("https://hub.example", null)
+
+        assertEquals(5L, profile.activeProfileId.value)
+        assertEquals(5L, profile.pageProfile.value)
         assertFalse(profile.signedIn.value)
     }
 
     @Test
-    fun `open mode keeps the remembered profile as the header`() {
-        // A device migrated from the old shell: DataStore knows a profile, the web app never wrote a cookie.
-        bind(fallback = 12L)
+    fun `open mode without a page falls back to the remembered profile`() = runTest {
+        // A later launch: the WebView has not been created yet, but the page's choice was remembered.
+        val profile = profile().bind("https://hub.example", rememberedProfileId = 12)
+
         assertEquals(12L, profile.activeProfileId.value)
-        assertFalse(profile.signedIn.value)
-    }
-
-    // ---- accounts mode ---------------------------------------------------------------------------
-
-    @Test
-    fun `accounts mode with one account reads that account's profile cookie`() {
-        signIn("acct1", profileId = 7L)
-        bind()
-        assertEquals(7L, profile.activeProfileId.value)
-        assertTrue(profile.signedIn.value)
+        assertNull(profile.pageProfile.value)
     }
 
     @Test
-    fun `accounts mode with one account is enough without the active cookie`() {
-        // `wc_active` is written by /auth/login, but the reader must not depend on that order.
-        signIn("acct1", profileId = 4L)
-        bind()
-        assertEquals(4L, profile.activeProfileId.value)
+    fun `the page beats the remembered profile once it answers`() = runTest {
+        val profile = profile().bind("https://hub.example", rememberedProfileId = 12)
+        assertEquals(12L, profile.activeProfileId.value)
+
+        hint.value = 5
+        assertEquals(5L, profile.refresh())
+        assertEquals(5L, profile.pageProfile.value)
     }
 
     @Test
-    fun `two accounts resolve to the profile of the active one`() {
-        signIn("ada", profileId = 3L)
-        signIn("bo", profileId = 9L)
-        cookie("wc_active", "bo")
-        bind()
-        assertEquals(9L, profile.activeProfileId.value)
-    }
+    fun `a choice made in the page shows up on the next refresh`() = runTest {
+        hint.value = 5
+        val profile = profile().bind("https://hub.example", null)
+        assertEquals(5L, profile.activeProfileId.value)
 
-    @Test
-    fun `switching the active account switches the profile on the next refresh`() {
-        signIn("ada", profileId = 3L)
-        signIn("bo", profileId = 9L)
-        cookie("wc_active", "ada")
-        bind()
-        assertEquals(3L, profile.activeProfileId.value)
-
-        // The page's account switcher (`POST /auth/switch`) rewrites wc_active; no restart, no re-bind.
-        cookie("wc_active", "bo")
-        assertEquals("current() is the in-memory answer, not a cookie read", 3L, profile.current())
-        assertEquals(9L, profile.refresh())
-        assertEquals(9L, profile.activeProfileId.value)
-    }
-
-    @Test
-    fun `a profile switched inside the page shows up on refresh`() {
-        signIn("ada", profileId = 3L)
-        bind()
-        assertEquals(3L, profile.activeProfileId.value)
-
-        cookie("wc_profile_ada", "8")
+        hint.value = 8
+        assertEquals("current() is the in-memory answer, not a read", 5L, profile.current())
         assertEquals(8L, profile.refresh())
+        assertEquals(8L, profile.activeProfileId.value)
     }
 
     @Test
-    fun `a leftover profile cookie of a signed-out account is ignored`() {
-        // Signing out on the web drops wc_s_<account>; a wc_profile_ that outlives it must not be sent, because
-        // the server would answer 404 for a profile the active account does not own.
-        cookie("wc_profile_gone", "5")
-        bind()
-        assertNull(profile.activeProfileId.value)
-        assertFalse(profile.signedIn.value)
+    fun `attaching nothing is the same as not knowing`() = runTest {
+        val profile = ActiveProfile(store, Dispatchers.Unconfined)
+        profile.attach(null)
+        profile.attach(PageProfileHint.None)
+
+        assertNull(profile.bind("https://hub.example", null).activeProfileId.value)
     }
 
     @Test
-    fun `a second account's profile is not used when only one account is signed in`() {
-        signIn("ada", profileId = 3L)
-        cookie("wc_profile_bo", "9")
-        bind()
-        assertEquals(3L, profile.activeProfileId.value)
+    fun `a hint that throws is no hint, not a crash`() = runTest {
+        val broken = PageProfileHint { error("the page died") }
+        val profile = ActiveProfile(store, Dispatchers.Unconfined)
+        profile.attach(broken)
+
+        assertNull(profile.bind("https://hub.example", null).activeProfileId.value)
     }
 
     @Test
-    fun `a signed-in device answers from the cookie, never from the remembered profile`() {
-        // Accounts mode: the remembered id may belong to another account, and a wrong X-Profile-Id is a 404 the
-        // cookie exists to avoid.
+    fun `without a server nothing is read and the remembered profile answers`() = runTest {
         signIn("ada")
-        bind(fallback = 2L)
-        assertNull(profile.activeProfileId.value)
-        assertTrue(profile.signedIn.value)
-    }
+        hint.value = 3
 
-    @Test
-    fun `the remembered profile answers again once the web has signed the device out`() {
-        signIn("ada")
-        bind(fallback = 2L)
-        // The page signed out (`POST /auth/logout` drops wc_s_<account>): no session, so no account to scope a
-        // profile to, and the remembered value is what this device falls back to.
-        store.setCookie(server, "wc_s_ada=; Path=/")
-        assertEquals(2L, profile.refresh())
-        assertFalse(profile.signedIn.value)
-    }
+        val profile = profile().bind(null, rememberedProfileId = 11)
 
-    @Test
-    fun `a value that is not a number is not sent`() {
-        signIn("ada")
-        cookie("wc_profile_ada", "not-a-profile")
-        bind()
-        assertNull(profile.activeProfileId.value)
-    }
-
-    @Test
-    fun `the cookie of another origin is not read`() {
-        store.setCookie("https://other.example".toHttpUrl(), "wc_profile_ada=6; Path=/")
-        store.setCookie("https://other.example".toHttpUrl(), "wc_s_ada=tok; Path=/")
-        bind()
-        assertNull(profile.activeProfileId.value)
-        assertFalse(profile.signedIn.value)
-    }
-
-    @Test
-    fun `without a server the store is not asked and the fallback answers`() {
-        signIn("ada", profileId = 3L)
-        profile.bind(null, fallbackProfileId = 11L)
         assertEquals(11L, profile.activeProfileId.value)
         assertFalse(profile.signedIn.value)
     }
 
-    // ---- 401 -------------------------------------------------------------------------------------
+    // ---- 401 ----------------------------------------------------------------------------------------
 
     @Test
-    fun `a 401 is remembered until the web signs in again`() {
-        signIn("ada", profileId = 3L)
-        bind()
+    fun `a 401 is remembered until the page signs in again`() = runTest {
+        signIn("ada")
+        val profile = profile().bind("https://hub.example", null)
         profile.markUnauthorized()
         assertTrue(profile.unauthorized.value)
 
@@ -188,31 +196,71 @@ class ActiveProfileTest {
         profile.refresh()
         assertTrue(profile.unauthorized.value)
 
-        // The page signs in again and picks the same profile: a new session token, same profile id.
+        // The page signs in again: a new session token is what says the refusal is over.
         cookie("wc_s_ada", "token-ada-again")
         profile.refresh()
         assertFalse(profile.unauthorized.value)
-        assertEquals(3L, profile.activeProfileId.value)
     }
 
     @Test
-    fun `a new profile cookie releases a 401 too`() {
-        signIn("ada", profileId = 3L)
-        bind()
-        profile.markUnauthorized()
-        cookie("wc_profile_ada", "4")
-        profile.refresh()
-        assertFalse(profile.unauthorized.value)
-        assertEquals(4L, profile.activeProfileId.value)
-    }
-
-    @Test
-    fun `a 401 with no cookie at all is released by the first session cookie`() {
-        bind()
+    fun `a 401 with no cookie at all is released by the first session cookie`() = runTest {
+        val profile = profile().bind("https://hub.example", null)
         profile.markUnauthorized()
         assertTrue(profile.unauthorized.value)
-        signIn("ada", profileId = 3L)
+
+        signIn("ada")
         profile.refresh()
+
         assertFalse(profile.unauthorized.value)
+    }
+
+    // ---- the review's S2: reading happens off the caller's thread -----------------------------------
+
+    @Test
+    fun `the cookie store is read on the injected dispatcher`() = runTest {
+        val executor = Executors.newSingleThreadExecutor { runnable -> Thread(runnable, "active-profile-io") }
+        try {
+            val thread = AtomicReference<String>()
+            val watched = object : CookieStore {
+                override fun cookieHeader(url: HttpUrl): String? {
+                    thread.set(Thread.currentThread().name)
+                    return null
+                }
+
+                override fun setCookie(url: HttpUrl, setCookie: String) = Unit
+
+                override fun flush() = Unit
+            }
+            val io = executor.asCoroutineDispatcher()
+            val profile = ActiveProfile(watched, io)
+
+            profile.bind("https://hub.example", null)
+
+            assertEquals("active-profile-io", thread.get())
+        } finally {
+            executor.shutdown()
+        }
+    }
+
+    @Test
+    fun `every refresh reads again rather than caching the first answer`() = runTest {
+        val profile = ActiveProfile(store, Dispatchers.Unconfined).also { it.attach(hint) }
+        profile.bind("https://hub.example", null)
+        hint.value = 4
+
+        assertEquals(4L, profile.refresh())
+
+        hint.value = 6
+        assertEquals(6L, profile.refresh())
+    }
+
+    /** A [PageProfileHint] a test can set: what the WebView would answer, without a WebView. */
+    private class FakeHint(var value: Long? = null) : PageProfileHint {
+        var reads = 0
+
+        override suspend fun read(): Long? {
+            reads++
+            return value
+        }
     }
 }

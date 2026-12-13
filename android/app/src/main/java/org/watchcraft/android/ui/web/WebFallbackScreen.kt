@@ -138,6 +138,9 @@ class WebFallbackHandle {
         this.holder = holder
     }
 
+    /** The retained page, when there is one: open mode's profile lives in its `localStorage`. */
+    fun webView(): android.webkit.WebView? = holder?.state?.webView
+
     /** `Refresh` (the page options sheet, `MainActivity.java:771`) and the card's `Try again`. */
     fun reload() {
         holder?.retry()

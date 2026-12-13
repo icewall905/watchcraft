@@ -17,8 +17,10 @@ import org.watchcraft.android.ui.video.WatchDeps
  *
  * @param baseUrl the Hub's origin with its trailing slash (`https://hub.example/`), which is what a thumbnail
  *   URL is resolved against (`ui/common`'s `HubThumb`).
- * @param profileId the profile the feed is shaped for, as the settings hold it. N-24 replaces this with the
- *   profile the WebView's cookie carries; nothing here has to change when it does.
+ * @param profileId the profile the feed is shaped for, as the session holds it (`ActiveProfile.activeProfileId`,
+ *   collected by `app/MainActivity`): the page's own choice in open mode, and `null` in accounts mode, where the
+ *   server resolves the profile from the cookies. The home view model is keyed on it, which is what makes a
+ *   profile switch in the page refetch the rows instead of reusing the last profile's.
  * @param watchDeps everything [org.watchcraft.android.ui.video.WatchScreen] needs: the client, its config, the
  *   three repositories it reads, the device class and the progress-write scope.
  * @param warmVideo `PlayerController.warm`, called by the home screen for the hero and one card per row
