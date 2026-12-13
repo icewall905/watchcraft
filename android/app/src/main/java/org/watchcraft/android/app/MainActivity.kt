@@ -452,9 +452,9 @@ private fun HubActivityContent(
                 baseUrl = live.http.baseUrl.toString(),
                 profileId = profileId,
                 watchDeps = container.watchDeps(live),
-                warmVideo = { id ->
-                    Log.d("HubPlay", "warm $id")
-                    warmer?.warm(id)
+                warmVideo = { id, force ->
+                    Log.d("HubPlay", "warm $id force=$force")
+                    warmer?.warm(id, force)
                 },
             )
         }

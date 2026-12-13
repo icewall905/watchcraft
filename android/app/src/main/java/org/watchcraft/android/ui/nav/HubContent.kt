@@ -33,5 +33,5 @@ class HubContent(
     val baseUrl: String,
     val profileId: Long?,
     val watchDeps: WatchDeps,
-    val warmVideo: (String) -> Unit = {},
+    val warmVideo: (videoId: String, force: Boolean) -> Unit = { _, _ -> },
 )

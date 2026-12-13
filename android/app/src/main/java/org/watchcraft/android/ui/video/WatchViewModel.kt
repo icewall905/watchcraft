@@ -383,7 +383,12 @@ class WatchViewModel(
         }
 
         // The row context is known now (or there is none, for a video in no list).
-        val prepared = controller.prepare(videoId, categoryId = rowContext, startPositionMs = request.startMs)
+        val prepared = controller.prepare(
+            videoId,
+            categoryId = rowContext,
+            startPositionMs = request.startMs,
+            known = (detail as? ApiResult.Ok)?.value,
+        )
 
         when (prepared) {
             is PlayerController.Prepared.Playing -> _ui.update {

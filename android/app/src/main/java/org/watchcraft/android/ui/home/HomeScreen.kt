@@ -308,7 +308,7 @@ fun HomeRoute(
     onOpenCategory: (categoryId: Long) -> Unit,
     onOpenWeb: (path: String) -> Unit,
     modifier: Modifier = Modifier,
-    warmVideo: (String) -> Unit = {},
+    warmVideo: (videoId: String, force: Boolean) -> Unit = { _, _ -> },
     onSaveOffline: ((cardId: String) -> Unit)? = null,
 ) {
     val viewModel = viewModel<HomeViewModel>(

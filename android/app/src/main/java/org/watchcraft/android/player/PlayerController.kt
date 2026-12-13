@@ -226,11 +226,14 @@ class PlayerController(
      * @param categoryId the list the video is being watched from: it rides along to `POST /api/history` as
      *   `category_id`, which is how the server keeps continue-watching inside the right row.
      * @param startPositionMs overrides the remembered position — "restart" or "resume from here" from N-16.
+     * @param known the detail the caller already read for this video: the watch screen reads it for its own
+     *   panel first, and asking the server again cost a second round trip before the first frame.
      */
     suspend fun prepare(
         videoId: String,
         categoryId: Long? = null,
         startPositionMs: Long? = null,
+        known: VideoDetail? = null,
     ): Prepared {
         preparedAt = SystemClock.uptimeMillis()
         Log.d(TIMING_TAG, "prepare $videoId")
@@ -243,7 +246,7 @@ class PlayerController(
             null
         }
 
-        val detail = videoRepository.video(videoId)
+        val detail = known?.let { ApiResult.Ok(it) } ?: videoRepository.video(videoId)
         if (detail !is ApiResult.Ok) {
             _state.value = State(videoId = videoId)
             captionsJob?.cancel()

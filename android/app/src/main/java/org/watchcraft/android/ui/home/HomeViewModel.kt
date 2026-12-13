@@ -78,12 +78,12 @@ class HomeViewModel(
     private val history: HistoryRepository,
     private val profileId: Long?,
     private val baseUrl: String,
-    private val warmVideo: (String) -> Unit = {},
+    private val warmVideo: (videoId: String, force: Boolean) -> Unit = { _, _ -> },
     private val clock: () -> Long = System::currentTimeMillis,
     private val compute: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
-    private val prefetch = HomePrefetch(viewModelScope, warmVideo)
+    private val prefetch = HomePrefetch(viewModelScope, warm = { id: String -> warmVideo(id, false) })
 
     /** Whether the screen is drawn; nothing is warmed while the player (or anything else) is on top. */
     private var visible = true
@@ -177,14 +177,16 @@ class HomeViewModel(
 
     /**
      * A card got focus: warm it once the viewer has stayed on it for [FOCUS_DWELL_MS], the web's
-     * `VideoCard` `onFocus` warm. The warmer's own four-second gap still keeps a fast scroll from becoming a
-     * burst of extractions.
+     * `VideoCard` `onFocus` warm. A fast scroll cannot become a burst of extractions: only the card focus
+     * stays on is asked for.
      */
     fun cardFocused(cardId: String) {
         focusWarm?.cancel()
         focusWarm = viewModelScope.launch {
             delay(FOCUS_DWELL_MS)
-            if (visible) warmVideo(cardId)
+            // Forced past the warmer's four-second gap: the prefetch plan's own warms keep that gap fresh, and
+            // without this the card the viewer actually chose was the one dropped. The dwell is the rate limit.
+            if (visible) warmVideo(cardId, true)
         }
     }
 

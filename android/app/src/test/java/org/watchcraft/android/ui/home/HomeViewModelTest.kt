@@ -64,7 +64,7 @@ class HomeViewModelTest : RepositoryTest() {
         history = HistoryRepository(api),
         profileId = RepositoryTest.PROFILE_ID,
         baseUrl = BASE,
-        warmVideo = { warmed += it },
+        warmVideo = { id, _ -> warmed += id },
         clock = { NOW },
         compute = UnconfinedTestDispatcher(dispatcher.scheduler),
     )
