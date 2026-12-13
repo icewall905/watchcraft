@@ -31,6 +31,16 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — TV keyboard stays down in The Marquee (`f079ff0`, 2026-12-13)
+
+- Deployed `8b57c7b..f079ff0` (frontend nav engine + its e2e test; no backend or schema change). Automatic focus
+  never lands on a text box, and a text box focused by the remote gets `inputmode="none"`, so the Chromecast's
+  system keyboard no longer pops up on entering The Marquee (OK opens the app's own keyboard; a tap restores it).
+- Backup `20261213-osk-f079ff0` (code only, `rollback.sh` → `release-8b57c7b`). Image `release-f079ff0`
+  import-checked; four app services recreated `--wait`, healthy; public `/api/health` 200.
+- Tests: targeted e2e (marquee, focus, navigation, search, a11y, mobile, hub) 31 passed; 13 focus-related specs
+  71 passed, 3 failed — `settings-walk "ai"` and `smoke keyboard-only` fail on `8b57c7b` too, `preview` passes alone.
+
 ## Deployment record — Trailers in a child process, extras in parallel (`8b57c7b`, 2026-12-13)
 
 - Deployed `01cad4d..8b57c7b` (backend, tests, CI/docs; `android/` excluded, no schema change). Marquee trailer
