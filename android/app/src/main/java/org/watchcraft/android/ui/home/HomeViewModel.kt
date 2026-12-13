@@ -3,6 +3,7 @@ package org.watchcraft.android.ui.home
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -77,12 +78,18 @@ class HomeViewModel(
     private val history: HistoryRepository,
     private val profileId: Long?,
     private val baseUrl: String,
-    warmVideo: (String) -> Unit = {},
+    private val warmVideo: (String) -> Unit = {},
     private val clock: () -> Long = System::currentTimeMillis,
     private val compute: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
 
     private val prefetch = HomePrefetch(viewModelScope, warmVideo)
+
+    /** Whether the screen is drawn; nothing is warmed while the player (or anything else) is on top. */
+    private var visible = true
+
+    /** The pending focus warm: only a card the viewer stays on is asked for, not every card passed over. */
+    private var focusWarm: Job? = null
     private val _state = MutableStateFlow(HomeUiState())
 
     /** The feed the screen draws. */
@@ -168,6 +175,31 @@ class HomeViewModel(
         if (_state.value.notice != null) _state.update { it.copy(notice = null) }
     }
 
+    /**
+     * A card got focus: warm it once the viewer has stayed on it for [FOCUS_DWELL_MS], the web's
+     * `VideoCard` `onFocus` warm. The warmer's own four-second gap still keeps a fast scroll from becoming a
+     * burst of extractions.
+     */
+    fun cardFocused(cardId: String) {
+        focusWarm?.cancel()
+        focusWarm = viewModelScope.launch {
+            delay(FOCUS_DWELL_MS)
+            if (visible) warmVideo(cardId)
+        }
+    }
+
+    /** The screen came into view or left it; leaving drops the plan, returning asks for what is still cold. */
+    fun setVisible(shown: Boolean) {
+        if (visible == shown) return
+        visible = shown
+        if (shown) {
+            _state.value.content?.let { prefetch.schedule(it.prefetchIds()) }
+        } else {
+            prefetch.cancel()
+            focusWarm?.cancel()
+        }
+    }
+
     override fun onCleared() {
         // `ViewModel.onCleared` is documented as empty and not to be called; only the plan needs stopping.
         prefetch.cancel()
@@ -196,12 +228,15 @@ class HomeViewModel(
     /** Publishes [content] and asks for the warms it justifies. */
     private fun publish(content: HomeContent, loading: Boolean, failed: Boolean) {
         _state.update { it.copy(content = content, loading = loading, failed = failed) }
-        prefetch.schedule(content.prefetchIds())
+        if (visible) prefetch.schedule(content.prefetchIds())
     }
 
     private fun map(rows: List<HomeRow>): HomeContent = homeContent(rows, baseUrl, clock())
 
     companion object {
+        /** How long a card must keep focus before it is warmed. */
+        const val FOCUS_DWELL_MS = 600L
+
         /** `api.home(24)`: the web screen's `per_row`, and the number of cards a row shows. */
         const val PER_ROW = 24
 

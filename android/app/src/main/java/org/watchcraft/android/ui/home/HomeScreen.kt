@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -127,6 +128,7 @@ fun HomeScreen(
     onRetry: () -> Unit = {},
     onNoticeShown: () -> Unit = {},
     onSaveOffline: ((cardId: String) -> Unit)? = null,
+    onCardFocused: (cardId: String) -> Unit = {},
 ) {
     val content = state.content
     val listState = rememberLazyListState()
@@ -244,7 +246,10 @@ fun HomeScreen(
                 content = content,
                 restoreTo = restoreTo,
                 onRestoreHandled = { restoreTo = null },
-                onCardFocused = { id -> lastFocused = id },
+                onCardFocused = { id ->
+                    lastFocused = id
+                    onCardFocused(id)
+                },
                 onOpenMenu = { id -> menuCardId = id },
                 onPlay = onPlay,
             )
@@ -310,6 +315,13 @@ fun HomeRoute(
         },
     )
     val state by viewModel.state.collectAsState()
+    // The view model outlives this composition (the player is pushed on top of home): it stops prefetching while
+    // the screen is not shown, so a warm never competes with the video being started. Keyed on the view model so a
+    // profile switch flags the new one, not the one it replaced.
+    DisposableEffect(viewModel) {
+        viewModel.setVisible(true)
+        onDispose { viewModel.setVisible(false) }
+    }
     HomeScreen(
         state = state,
         onPlay = onOpenWatch,
@@ -321,6 +333,7 @@ fun HomeRoute(
         onRetry = viewModel::refresh,
         onNoticeShown = viewModel::noticeShown,
         onSaveOffline = onSaveOffline,
+        onCardFocused = viewModel::cardFocused,
     )
 }
 

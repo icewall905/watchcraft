@@ -3,6 +3,7 @@ package org.watchcraft.android.ui.home
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -97,6 +98,39 @@ class HomeViewModelTest : RepositoryTest() {
         advanceUntilIdle()
 
         // The hero is also the row's first card, so it is warmed once: the web's dedupe.
+        assertEquals(listOf(Fixtures.VIDEO_ID), warmed)
+    }
+
+    @Test
+    fun aCardIsWarmedOnlyAfterTheViewerStaysOnIt() = runTest(dispatcher) {
+        server.enqueue(json("[${Fixtures.HOME_ROW}]"))
+        val viewModel = viewModel(FeedRepository(api, cache))
+        viewModel.state.first { it.content != null }
+        advanceUntilIdle()
+        warmed.clear()
+
+        viewModel.cardFocused("passedOver1")
+        advanceTimeBy(HomeViewModel.FOCUS_DWELL_MS / 2)
+        viewModel.cardFocused("settledOn01")
+        advanceUntilIdle()
+
+        assertEquals(listOf("settledOn01"), warmed)
+    }
+
+    @Test
+    fun nothingIsWarmedWhileTheScreenIsHidden() = runTest(dispatcher) {
+        server.enqueue(json("[${Fixtures.HOME_ROW}]"))
+        val viewModel = viewModel(FeedRepository(api, cache))
+        viewModel.state.first { it.content != null }
+        viewModel.setVisible(false)
+
+        viewModel.cardFocused("settledOn01")
+        advanceUntilIdle()
+        assertEquals(emptyList<String>(), warmed)
+
+        // Back on screen: the plan is asked for again.
+        viewModel.setVisible(true)
+        advanceUntilIdle()
         assertEquals(listOf(Fixtures.VIDEO_ID), warmed)
     }
 
