@@ -250,6 +250,10 @@ private fun HubActivityContent(
     }
     HubShell(
         settings = known,
+        // The page's own origin, the value `rememberWebSurface` above was built with: the Watcher gate asks
+        // *this* string (same origin, https) and the pairing validates and saves against it, so it must not be
+        // derived a second time inside the shell.
+        server = server,
         start = start,
         deviceClass = HubTheme.deviceClass,
         nativeScreens = known.nativeScreens,

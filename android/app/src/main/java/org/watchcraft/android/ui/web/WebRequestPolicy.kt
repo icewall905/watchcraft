@@ -93,6 +93,32 @@ internal fun webPathOf(url: String): String = uriOf(url)?.path ?: "/"
 /** `Uri.getEncodedQuery()`. */
 internal fun rawQueryOf(url: String): String? = uriOf(url)?.rawQuery
 
+/**
+ * `Uri.getQueryParameter(name)`: the first value for [name] in [url]'s query.
+ *
+ * The value is decoded with [URLDecoder], which is the decoding `Uri.getQueryParameter` itself applies:
+ * `Uri.decode(value, convertPlus = true)`, i.e. `%XX` octets *and* `+` as a space. This is that call — not an
+ * approximation of `Uri.decode` alone, which leaves a `+` standing — so a caller must not "fix" the `+`
+ * handling away.
+ *
+ * Read with [URI] rather than `android.net.Uri` so the policy below is unit-tested on the JVM, the same choice
+ * [isWatcherNotificationSettings] makes. Two departures, invisible to every caller here, which either compares
+ * the answer against a literal or parses it, and refuses both variants the same way: the key is decoded before
+ * matching (`tab`, `endpoint` and `since` are all outside `Uri.encode`'s escape set, so the two agree), a
+ * segment without `=` is not a parameter (`?tab` answers `null` here, `""` there), and a malformed escape is
+ * returned as sent where `Uri` substitutes U+FFFD.
+ */
+internal fun queryParameterOf(url: String, name: String): String? {
+    val query = rawQueryOf(url) ?: return null
+    for (pair in query.split('&')) {
+        val separator = pair.indexOf('=')
+        if (separator <= 0) continue
+        if (decode(pair.substring(0, separator)) != name) continue
+        return decode(pair.substring(separator + 1))
+    }
+    return null
+}
+
 /** `updateLocation`'s `currentPath`: the path plus `?query` when there is one (`MainActivity.java:395-396`). */
 internal fun currentLocationOf(url: String): String {
     val query = rawQueryOf(url)
@@ -106,14 +132,7 @@ internal fun currentLocationOf(url: String): String {
 internal fun isWatcherNotificationSettings(url: String): Boolean {
     val uri = uriOf(url) ?: return false
     if (uri.path != "/settings") return false
-    val query = uri.rawQuery ?: return false
-    for (pair in query.split('&')) {
-        val separator = pair.indexOf('=')
-        if (separator <= 0) continue
-        if (decode(pair.substring(0, separator)) != "tab") continue
-        return decode(pair.substring(separator + 1)) == "watcher-notifications"
-    }
-    return false
+    return queryParameterOf(url, "tab") == "watcher-notifications"
 }
 
 private fun schemeOf(url: String): String? = uriOf(url)?.scheme

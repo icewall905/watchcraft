@@ -358,36 +358,21 @@ class WatcherPairingTest {
     }
 
     @Test
-    fun `a second link replaces the dialog the first one opened`() {
-        // `pairWatcher` built a new `AlertDialog` every time; only one is ever on screen.
+    fun `a second link while the dialog is open leaves the first one alone`() {
+        // The accepted difference from the Java, which built a second `AlertDialog` on top of the first: one
+        // dialog here, so a link that arrives during one is ignored instead of destroying the open choice.
+        val first = "Listen for Watcher updates from ntfy.sh in the background."
         val fixture = Fixture()
         fixture.pairing.onLink(WatcherLinkAction.ENABLE, enableLink())
-        assertEquals("Listen for Watcher updates from ntfy.sh in the background.", fixture.pairing.prompt?.message)
+        assertEquals(first, fixture.pairing.prompt?.message)
 
         fixture.pairing.onLink(WatcherLinkAction.ENABLE, enableLink(endpoint = "https://other.example/$topic"))
 
-        assertEquals(
-            "Listen for Watcher updates from other.example in the background.",
-            fixture.pairing.prompt?.message,
-        )
+        assertEquals(first, fixture.pairing.prompt?.message)
+        assertEquals(emptyList<String>(), fixture.device.toasts)
+        assertNull(fixture.device.saved)
     }
 
     // ------------------------------------------------------------------ the link's own query
-
-    @Test
-    fun `the link's parameters are read the way Uri reads them`() {
-        val link = "watchcraft-watcher://enable?endpoint=https%3A%2F%2Fntfy.sh%2F$topic&since=42"
-
-        assertEquals(endpoint, watcherQueryParameter(link, "endpoint"))
-        assertEquals("42", watcherQueryParameter(link, "since"))
-        assertNull(watcherQueryParameter(link, "tab"))
-        assertNull(watcherQueryParameter("watchcraft-watcher://enable", "endpoint"))
-        // The first value wins, and a segment without `=` is not a parameter.
-        assertEquals(
-            "first",
-            watcherQueryParameter("watchcraft-watcher://enable?endpoint=first&endpoint=second", "endpoint"),
-        )
-        assertNull(watcherQueryParameter("watchcraft-watcher://enable?endpoint", "endpoint"))
-    }
 
 }

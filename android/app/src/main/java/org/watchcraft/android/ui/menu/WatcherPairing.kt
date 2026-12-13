@@ -27,10 +27,9 @@ import org.watchcraft.android.WatcherStore
 import org.watchcraft.android.ui.theme.HubShapes
 import org.watchcraft.android.ui.theme.HubTheme
 import org.watchcraft.android.ui.web.WatcherLinkAction
+import org.watchcraft.android.ui.web.queryParameterOf
 import java.net.URI
 import java.net.URISyntaxException
-import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
 
 /**
  * The Watcher pairing: `pairWatcher()`, `saveWatcher()`, the notification permission request
@@ -47,7 +46,9 @@ import java.nio.charset.StandardCharsets
  * 2. **enable**: the link's two parameters go through [WatcherConnection], whose constructor *is* the
  *    validation (`WatcherConnection.java` — https, a host, no userinfo/query/fragment, a `/wc_[a-f0-9]{60}`
  *    path, `since >= 1`). A link that fails it says [WatcherText.INVALID_LINK] and nothing else happens;
- *    a link that passes shows the confirm dialog, titled with the endpoint's host;
+ *    a link that passes shows the confirm dialog, titled with the endpoint's host. A link that arrives while
+ *    that dialog is already open is ignored — the accepted difference from the Java, which raised a second
+ *    dialog on top of the first (`:429`); see [WatcherPairing.onLink]/[WatcherPairing.pair];
  * 3. **Enable**: the connection is held as `pendingWatcher`, and — when Android 13+ has not granted
  *    `POST_NOTIFICATIONS` yet — the permission is requested ([WatcherDevice.requestNotificationPermission]),
  *    exactly like `requestPermissions(…, WATCHER_PERMISSION)`;
@@ -236,8 +237,16 @@ internal class WatcherPairing(
         }
     }
 
-    /** `pairWatcher`'s body once the policy has said yes (`:426-437`). */
+    /**
+     * `pairWatcher`'s body once the policy has said yes (`:426-437`).
+     *
+     * The one place this port departs from the Java, and deliberately: `pairWatcher` built a fresh `AlertDialog`
+     * per link, so a second link stacked a second dialog on the first and both stayed dismissible on their own.
+     * This screen draws one, so a link that arrives while one is open is ignored — replacing the open prompt
+     * would destroy a choice the viewer had already been given.
+     */
     private fun pair(url: String) {
+        if (prompt != null) return
         val connection = parseWatcherConnection(server(), url)
         if (connection == null) {
             device.toast(WatcherText.INVALID_LINK)
@@ -362,14 +371,16 @@ internal fun WatcherPairingDialog(pairing: WatcherPairing) {
  * `pairWatcher`'s first two statements (`:426-428`): the link's `endpoint` and `since`, through
  * [WatcherConnection] so the record stays the only validator, or `null` when the link is not a connection.
  *
- * The Java reached that `null` three ways — the record's `IllegalArgumentException`, `URI.create(null)`'s
- * `NullPointerException` for a missing parameter, and `Long.parseLong`'s `NumberFormatException` for a missing
- * or unparsable `since` — all caught by the one `catch` at `:438`. A missing parameter is refused here
- * before the record is asked, which is the same answer the exception would have produced.
+ * The two parameters are read with `ui/web`'s [queryParameterOf], the one `Uri.getQueryParameter` equivalent
+ * both packages use (the policy asks it for `tab`, `pairWatcher` for these). The Java reached `null` three
+ * ways — the record's `IllegalArgumentException`, `URI.create(null)`'s `NullPointerException` for a missing
+ * parameter, and `Long.parseLong`'s `NumberFormatException` for a missing or unparsable `since` — all caught
+ * by the one `catch` at `:438`. A missing parameter is refused here before the record is asked, which is the
+ * same answer the exception would have produced.
  */
 internal fun parseWatcherConnection(server: String, url: String): WatcherConnection? {
-    val endpoint = watcherQueryParameter(url, "endpoint") ?: return null
-    val since = watcherQueryParameter(url, "since") ?: return null
+    val endpoint = queryParameterOf(url, "endpoint") ?: return null
+    val since = queryParameterOf(url, "since") ?: return null
     return try {
         WatcherConnection(server, endpoint, since.toLong())
     } catch (e: IllegalArgumentException) {
@@ -379,46 +390,10 @@ internal fun parseWatcherConnection(server: String, url: String): WatcherConnect
     }
 }
 
-/**
- * `Uri.getQueryParameter(name)` for the links `services/watcher` builds: the first value wins, and the key and
- * the value are percent-decoded.
- *
- * Read with `java.net.URI` rather than `android.net.Uri` so the parsing is unit-tested on the JVM, as
- * `ui/web`'s own `isWatcherNotificationSettings` does. The two agree for these links: the page builds them
- * with `new URLSearchParams({ endpoint, since })` (`WatcherNotificationsTab.svelte`), whose values are
- * percent-encoded and contain no raw `&`, `=` or `+`. (`java.net.URLDecoder` also turns `+` into a space where
- * `Uri.decode` leaves it; no endpoint or `since` value carries one.)
- */
-internal fun watcherQueryParameter(url: String, name: String): String? {
-    val query = rawQueryOf(url) ?: return null
-    for (pair in query.split('&')) {
-        val separator = pair.indexOf('=')
-        if (separator <= 0) continue
-        if (decode(pair.substring(0, separator)) != name) continue
-        return decode(pair.substring(separator + 1))
-    }
-    return null
-}
-
 /** `Uri.parse(endpoint).getHost()` (`:430`): never empty here, because [WatcherConnection] refused a hostless endpoint. */
 private fun hostOf(endpoint: String): String =
     try {
         URI(endpoint).host.orEmpty()
     } catch (e: URISyntaxException) {
         ""
-    }
-
-private fun rawQueryOf(url: String): String? =
-    try {
-        URI(url).rawQuery
-    } catch (e: URISyntaxException) {
-        null
-    }
-
-private fun decode(value: String): String =
-    try {
-        URLDecoder.decode(value, StandardCharsets.UTF_8.name())
-    } catch (e: IllegalArgumentException) {
-        // A malformed escape: keep the text as sent, the way `Uri.decode` leaves it alone.
-        value
     }

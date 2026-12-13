@@ -255,6 +255,25 @@ class WebRequestPolicyTest {
     }
 
     @Test
+    fun `queryParameterOf is Uri getQueryParameter, first value and decoded`() {
+        // `Uri.getQueryParameter` (`MainActivity.java:427`, `:463`): the first value wins, `%XX` is an octet,
+        // and `+` is a space (`convertPlus = true`, i.e. `Uri.decode(value, true)` — what `URLDecoder` does).
+        assertEquals(
+            "https://ntfy.sh/wc_x",
+            queryParameterOf("$server/settings?endpoint=https%3A%2F%2Fntfy.sh%2Fwc_x&since=42", "endpoint"),
+        )
+        assertEquals("42", queryParameterOf("$server/settings?endpoint=e&since=42", "since"))
+        assertEquals("a b", queryParameterOf("$server/settings?q=a+b", "q"))
+        assertEquals("first", queryParameterOf("$server/settings?tab=first&tab=second", "tab"))
+        assertNull(queryParameterOf("$server/settings", "tab"))
+        // The reader answers, the policy decides: `?tab=account` is a value, and only
+        // `isWatcherNotificationSettings` turns it into "not the Watcher page".
+        assertEquals("account", queryParameterOf("$server/settings?tab=account", "tab"))
+        // A segment without `=` is not a parameter (the one departure from `Uri`, which answers "" there).
+        assertNull(queryParameterOf("$server/settings?tab", "tab"))
+    }
+
+    @Test
     fun `isWatcherNotificationSettings needs both the page and the tab`() {
         assertTrue(isWatcherNotificationSettings("$server/settings?tab=watcher-notifications"))
         assertTrue(isWatcherNotificationSettings("$server/settings?tab=watcher-notifications&x=1"))

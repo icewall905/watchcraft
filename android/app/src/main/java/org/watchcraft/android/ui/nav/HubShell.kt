@@ -64,6 +64,10 @@ internal val WatcherUpdates = Route.Web("/watcher#watch-updates")
  * app.
  *
  * @param settings what this device remembered: the nav slots and the start page.
+ * @param server the origin the page is on — the *same* string `ui/web` was handed (`app/MainActivity`'s
+ *   `server`), never a second derivation of it. The Watcher gate asks that string questions (`sameOrigin`,
+ *   `startsWith("https://")`) and the pairing validates and saves against it, so two values would let a link
+ *   clicked on one origin be paired to another; the Java had exactly one `server` field for this reason.
  * @param start the first route of this launch, computed once by the activity ([startRoute], or [WatcherUpdates]
  *   when a notification opened the app).
  * @param nativeScreens the "Native screens" kill switch. Off means every destination is the page — v0.1.29's
@@ -95,6 +99,7 @@ internal val WatcherUpdates = Route.Web("/watcher#watch-updates")
 @Composable
 fun HubShell(
     settings: Settings,
+    server: String,
     start: Route,
     deviceClass: HubDeviceClass,
     nativeScreens: Boolean,
@@ -116,13 +121,11 @@ fun HubShell(
     val landing = remember(settings, nativeScreens) { landingRoute(settings, nativeScreens) }
     val landingLocation = remember(landing) { locationOf(landing).ifEmpty { "/" } }
 
-    /**
-     * The Watcher pairing (`ui/menu/WatcherPairing.kt`): `pairWatcher`/`saveWatcher` plus the settings page's
-     * enable/disable link. Remembered here rather than in the activity because the server it validates against
-     * is this shell's (`canonicalServer`, the same origin `ui/web` was handed), and because the connection a
-     * viewer is in the middle of confirming must outlive a recomposition — it is the Java's `pendingWatcher`.
-     */
-    val watcher = rememberWatcherPairing(server = remember(settings) { canonicalServer(settings).orEmpty() })
+    // The Watcher pairing (`ui/menu/WatcherPairing.kt`): `pairWatcher`/`saveWatcher` plus the settings page's
+    // enable/disable link. Its server is `server`, the page's own value, so the gate and the pairing cannot
+    // disagree while "Change server" is in flight; the connection a viewer is confirming outlives a
+    // recomposition here, as `pendingWatcher` did on the activity.
+    val watcher = rememberWatcherPairing(server = server)
 
     val entry by navController.currentBackStackEntryAsState()
     val current = entry?.route()
