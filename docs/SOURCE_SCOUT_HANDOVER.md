@@ -31,6 +31,23 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Trailers in a child process, extras in parallel (`8b57c7b`, 2026-12-13)
+
+- Deployed `01cad4d..8b57c7b` (backend, tests, CI/docs; `android/` excluded, no schema change). Marquee trailer
+  downloads now run in a spawned child process (`os.nice(10)`, yt-dlp `ratelimit` 3 MB/s via `BT_TRAILER_RATE`);
+  in-process they held the API's interpreter and uplink while videos played. `/api/video/{id}` starts the RYD and
+  DeArrow lookups alongside the yt-dlp extraction instead of after it (prod `ytrequest`: cold extraction 2.3–4.6 s).
+- Prod files matched `01cad4d` by sha256 before the sync and the local tree after it (rsync `--checksum`, no
+  `--delete`). Image `watchcraft:release-8b57c7b` built and import-checked; a spawn check inside `wc-api` worked.
+  Pin repointed (old kept as `.bak-01cad4d`); four app services recreated `--no-build --no-deps --wait`, healthy,
+  public `/api/health` 200, no tracebacks.
+- Tests before deploy: backend 1742 passed, 6 skipped.
+- Backup `/root/compose/watchcraft-backups/20261213-trailerproc-8b57c7b` (code-only; `daily-20261213T023103Z` is
+  the DB copy): `previous-source.tgz`, `files.txt`, `config.sha256`, `rollback.override.yaml`, `rollback.sh`
+  (→ `release-01cad4d`), `old-DEPLOYED_COMMIT`. Pruned `20261212-trailers-46803c8` and dailies 09–12 Dec
+  (`PRUNE-MANIFEST-*` written); `/mnt/nvme_data` 128 GB free.
+- App: android-v0.2.5 (`06bf387`) plays The Marquee's `/jellyfin/play/…` full screen.
+
 ## Deployment record — Compressed bundle and immutable caching (`01cad4d`, 2026-12-12)
 
 - Deployed `ca4942a..01cad4d`: only `backend/bt/main.py` and this file changed (7 commits; nothing under
