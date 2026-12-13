@@ -352,7 +352,7 @@ private fun rememberWebSurface(
                 onLocationChanged = { reported -> actions.onLocationChanged(reported.location) },
                 onNativeRoute = { nativePath, url -> actions.onNativeRoute(nativePath, url) },
                 onChangeServer = actions.onChangeServer,
-                onWatcherLink = { _, _ -> actions.onWatcherLink() },
+                onWatcherLink = { action, url -> actions.onWatcherLink(action, url) },
                 onLaunchUpdateCheck = actions.onLaunchUpdateCheck,
                 handle = handle,
             )

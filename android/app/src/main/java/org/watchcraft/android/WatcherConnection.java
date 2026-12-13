@@ -2,8 +2,8 @@ package org.watchcraft.android;
 
 import java.net.URI;
 
-record WatcherConnection(String server, String endpoint, long since) {
-    WatcherConnection {
+public record WatcherConnection(String server, String endpoint, long since) {
+    public WatcherConnection {
         server = ServerAddress.normalize(server, false);
         URI uri = URI.create(endpoint);
         if (!"https".equals(uri.getScheme()) || uri.getHost() == null || uri.getUserInfo() != null

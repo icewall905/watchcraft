@@ -38,7 +38,9 @@ import org.watchcraft.android.Feature
 import org.watchcraft.android.R
 import org.watchcraft.android.app.Settings
 import org.watchcraft.android.ui.menu.HubNavigator
+import org.watchcraft.android.ui.menu.WatcherPairingDialog
 import org.watchcraft.android.ui.menu.rememberHubNavigator
+import org.watchcraft.android.ui.menu.rememberWatcherPairing
 import org.watchcraft.android.ui.theme.HubDeviceClass
 import org.watchcraft.android.ui.theme.HubTheme
 
@@ -114,6 +116,14 @@ fun HubShell(
     val landing = remember(settings, nativeScreens) { landingRoute(settings, nativeScreens) }
     val landingLocation = remember(landing) { locationOf(landing).ifEmpty { "/" } }
 
+    /**
+     * The Watcher pairing (`ui/menu/WatcherPairing.kt`): `pairWatcher`/`saveWatcher` plus the settings page's
+     * enable/disable link. Remembered here rather than in the activity because the server it validates against
+     * is this shell's (`canonicalServer`, the same origin `ui/web` was handed), and because the connection a
+     * viewer is in the middle of confirming must outlive a recomposition — it is the Java's `pendingWatcher`.
+     */
+    val watcher = rememberWatcherPairing(server = remember(settings) { canonicalServer(settings).orEmpty() })
+
     val entry by navController.currentBackStackEntryAsState()
     val current = entry?.route()
 
@@ -174,9 +184,11 @@ fun HubShell(
             navController.replaceCurrent(nativeRoute(path, query, nativeScreens))
         },
         onChangeServer = { navController.push(Route.Setup) },
-        // TODO(N-11): the Watcher pairing dialog / disable call (`MainActivity.pairWatcher`, `WatcherStore`).
-        // Until the Watcher plumbing is ported, the link only takes the user to the page it came from.
-        onWatcherLink = { navController.push(WatcherUpdates) },
+        // The Watcher settings page's link (`MainActivity.java:469-481`): the policy in `ui/web` has already
+        // refused anything that was not a real click on that page over https at this origin, so this is only
+        // the action plus the link's own `endpoint`/`since` — the Java's `pairWatcher(url)` and
+        // `WatcherStore.disable(this)`.
+        onWatcherLink = { action, url -> watcher.onLink(action, url) },
         // The launch check the page fires once: the activity points this at `app/Updater`.
         onLaunchUpdateCheck = onLaunchUpdateCheck,
     )
@@ -258,6 +270,10 @@ fun HubShell(
             )
         }
     }
+
+    // The Watcher pairing's confirm dialog (`MainActivity.pairWatcher`), drawn over the shell. It draws nothing
+    // unless a settings page asked to pair this device, so it costs one nullable read per frame.
+    WatcherPairingDialog(watcher)
 }
 
 /**

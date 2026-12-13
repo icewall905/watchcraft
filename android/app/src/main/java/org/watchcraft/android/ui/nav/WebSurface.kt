@@ -3,6 +3,7 @@ package org.watchcraft.android.ui.nav
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import org.watchcraft.android.ui.web.WatcherLinkAction
 
 /**
  * The calls a page makes back into the shell, collected so that [WebSurface] can stay one parameter instead of
@@ -23,8 +24,15 @@ data class WebActions(
     val onNativeRoute: (path: String, url: String) -> Unit = { _, _ -> },
     /** "Change server": show the address screen. */
     val onChangeServer: () -> Unit = {},
-    /** The Watcher settings page's enable/disable link. */
-    val onWatcherLink: () -> Unit = {},
+    /**
+     * The Watcher settings page's enable/disable link, with the link itself.
+     *
+     * [action] is what the link's host asked for and [url] is the whole `watchcraft-watcher://…` address, whose
+     * `endpoint` and `since` are the pairing. Both are already gated by `ui/web`'s policy (a real click, https,
+     * same origin, on the watcher-notifications settings page), so this is the only information the pairing
+     * cannot re-derive — hence it travels with the callback rather than being looked up again.
+     */
+    val onWatcherLink: (action: WatcherLinkAction, url: String) -> Unit = { _, _ -> },
     /** The update check the shell runs once after a launch. */
     val onLaunchUpdateCheck: () -> Unit = {},
 )
