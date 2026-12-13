@@ -24,6 +24,9 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -315,12 +318,23 @@ fun HomeRoute(
         },
     )
     val state by viewModel.state.collectAsState()
-    // The view model outlives this composition (the player is pushed on top of home): it stops prefetching while
-    // the screen is not shown, so a warm never competes with the video being started. Keyed on the view model so a
-    // profile switch flags the new one, not the one it replaced.
-    DisposableEffect(viewModel) {
-        viewModel.setVisible(true)
-        onDispose { viewModel.setVisible(false) }
+    // The view model outlives this screen (the player is pushed on top of home): it stops prefetching while the
+    // screen is not shown, so a warm never competes with the video being started. "Shown" is the back-stack
+    // entry's lifecycle (STARTED while home is the top destination), not this composition: on the TV the plan kept
+    // running under the player although the composition had been left. Keyed on the view model so a profile switch
+    // flags the new one, not the one it replaced.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(viewModel, lifecycleOwner) {
+        val lifecycle = lifecycleOwner.lifecycle
+        val observer = LifecycleEventObserver { _, event ->
+            android.util.Log.d("HubPlay", "home $event")
+            viewModel.setVisible(lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED))
+        }
+        lifecycle.addObserver(observer)
+        onDispose {
+            lifecycle.removeObserver(observer)
+            viewModel.setVisible(false)
+        }
     }
     HomeScreen(
         state = state,
