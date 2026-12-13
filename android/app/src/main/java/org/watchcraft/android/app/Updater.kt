@@ -489,8 +489,8 @@ internal class ToastUpdateNotices(private val context: Context) : UpdateNotices 
 }
 
 /**
- * `InstallResultReceiver.SKIPPED`, read through the shell's `connection` preferences file (`MainActivity.PREFS`,
- * which `app/Legacy.FILE` is).
+ * `InstallResultReceiver.SKIPPED`, read through the shell's `connection` preferences file
+ * (`InstallResultReceiver.PREFS`, which `app/Legacy.FILE` is).
  */
 internal class PreferencesUpdateSkipStore(private val preferences: SharedPreferences) : UpdateSkipStore {
 

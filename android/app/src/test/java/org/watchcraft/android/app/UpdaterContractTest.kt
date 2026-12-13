@@ -3,7 +3,6 @@ package org.watchcraft.android.app
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.watchcraft.android.InstallResultReceiver
-import org.watchcraft.android.MainActivity
 
 /**
  * The strings `app/Updater.kt` and the Java `InstallResultReceiver` have to agree on.
@@ -25,8 +24,8 @@ class UpdaterContractTest {
     @Test
     fun `the declined version is stored where the shell keeps its connection preferences`() {
         assertEquals("updateSkipped", InstallResultReceiver.SKIPPED)
-        assertEquals("connection", MainActivity.PREFS)
-        // The native side's name for the same file: one literal, in the Java shell, and this is the alias.
-        assertEquals(MainActivity.PREFS, Legacy.FILE)
+        assertEquals("connection", InstallResultReceiver.PREFS)
+        // The native side's name for the same file: one literal, in the receiver, and this is the alias.
+        assertEquals(InstallResultReceiver.PREFS, Legacy.FILE)
     }
 }

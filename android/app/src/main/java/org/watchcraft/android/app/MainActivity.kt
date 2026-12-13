@@ -51,11 +51,12 @@ import kotlinx.coroutines.launch
  * read the saved settings before choosing a first screen, route a Watcher notification, decide what Back
  * means at the root, and keep the window edge-to-edge.
  *
- * **It is not the launcher yet.** `org.watchcraft.android.MainActivity` (the Java WebView shell) keeps the
- * LAUNCHER, LEANBACK and HOME intent filters in `AndroidManifest.xml`; this activity is declared without any, so
- * this pass changes nothing about how the shipped app starts. Until the filters move, it is reachable as an
- * explicit component (`adb shell am start -n org.watchcraft.android/.app.MainActivity`). The lead flips them when
- * the Java activity is deleted, and nothing in this file has to move for that.
+ * **This is the app's entry point.** The LAUNCHER, LEANBACK_LAUNCHER and HOME intent filters live on this
+ * activity in `AndroidManifest.xml`, and the Java WebView shell that carried them before is deleted — it is no
+ * longer a component of this APK, so `adb shell am start -n org.watchcraft.android/.MainActivity` now fails
+ * instead of opening an older UI next to this one. Everything the shipped app does starts here: on a phone from
+ * the app drawer, on a television from the apps row, and on a set that made The Hub its home screen, as the
+ * `CATEGORY_HOME` launch [`isHomeApp`] watches for.
  *
  * ### What it wires
  *

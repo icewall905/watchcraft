@@ -88,7 +88,7 @@ public class WatcherMessaging extends Service {
         return START_STICKY;
     }
     private Notification status(String text) {
-        Intent open = new Intent(this, MainActivity.class);
+        Intent open = new Intent(this, org.watchcraft.android.app.MainActivity.class);
         PendingIntent pending = PendingIntent.getActivity(this, 1, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
         return new Notification.Builder(this, STATUS_CHANNEL).setSmallIcon(android.R.drawable.ic_popup_reminder)
                 .setContentTitle("The Watcher").setContentText(text).setContentIntent(pending)
@@ -161,7 +161,7 @@ public class WatcherMessaging extends Service {
         JSONArray stored = new JSONArray(prefs.getString("recent", "[]"));
         for (int i = 0; i < stored.length(); i++) recent.add(stored.getString(i));
         if (dedupe.startsWith("watcher-") && !recent.contains(dedupe) && WatcherStore.enabled(this) && permitted(this)) {
-            Intent open = new Intent(this, MainActivity.class).setAction(OPEN)
+            Intent open = new Intent(this, org.watchcraft.android.app.MainActivity.class).setAction(OPEN)
                     .putExtra(EXTRA_SERVER, config.server())
                     .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
             PendingIntent pending = PendingIntent.getActivity(this, 2, open, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);

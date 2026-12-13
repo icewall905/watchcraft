@@ -20,7 +20,7 @@
 }
 
 # Entry points declared in AndroidManifest.xml, and any WebView JS bridge the shell may add.
--keep class org.watchcraft.android.MainActivity { *; }
+-keep class org.watchcraft.android.app.MainActivity { *; }
 -keep class org.watchcraft.android.WatcherMessaging { *; }
 -keep class org.watchcraft.android.WatcherBootReceiver { *; }
 -keep class org.watchcraft.android.InstallResultReceiver { *; }

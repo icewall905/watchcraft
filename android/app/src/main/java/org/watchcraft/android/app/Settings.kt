@@ -55,13 +55,14 @@ private object Keys {
 }
 
 /**
- * The `connection` `SharedPreferences` file the WebView shell reads (`MainActivity.java`: `PREFS` and
- * the `getString`/`getBoolean` keys). It stays in place until the last screen moves off it; nothing here
- * writes it, so the shell keeps working while both UIs ship in one APK.
+ * The `connection` `SharedPreferences` file the WebView shell wrote: the keys below are its `getString`/
+ * `getBoolean` names, imported once for a device updating from v0.1.29. Nothing here writes the file, and the
+ * only writer left is `InstallResultReceiver`'s declined-version branch — which is where the name lives now
+ * that the WebView activity is gone.
  */
 internal object Legacy {
-    /** `MainActivity.PREFS`: the Java shell's file name, which this side borrows rather than repeating. */
-    const val FILE = org.watchcraft.android.MainActivity.PREFS
+    /** `InstallResultReceiver.PREFS`: the file name, which this side borrows rather than repeating. */
+    const val FILE = org.watchcraft.android.InstallResultReceiver.PREFS
     const val SERVER = "server"
     const val HTTP = "http"
     const val LANDING = "landing"
