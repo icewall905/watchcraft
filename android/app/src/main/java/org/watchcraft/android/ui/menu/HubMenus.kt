@@ -74,7 +74,7 @@ import org.watchcraft.android.ui.theme.HubTheme
  * HubMenuOverlay(                                  // draws nothing until a sheet is open
  *     controller = menus,
  *     settings = settings,
- *     server = canonicalServer(settings).orEmpty(),
+ *     server = server,   // the same string the web view was given
  *     versionName = BuildConfig.VERSION_NAME,
  *     location = navigator.location,               // the current page's web path, query included
  *     actions = actions,

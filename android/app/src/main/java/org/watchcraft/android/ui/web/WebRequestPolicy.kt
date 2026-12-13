@@ -102,7 +102,7 @@ internal fun rawQueryOf(url: String): String? = uriOf(url)?.rawQuery
  * handling away.
  *
  * Read with [URI] rather than `android.net.Uri` so the policy below is unit-tested on the JVM, the same choice
- * [isWatcherNotificationSettings] makes. Two departures, invisible to every caller here, which either compares
+ * [isWatcherNotificationSettings] makes. Three departures, invisible to every caller here, which either compares
  * the answer against a literal or parses it, and refuses both variants the same way: the key is decoded before
  * matching (`tab`, `endpoint` and `since` are all outside `Uri.encode`'s escape set, so the two agree), a
  * segment without `=` is not a parameter (`?tab` answers `null` here, `""` there), and a malformed escape is

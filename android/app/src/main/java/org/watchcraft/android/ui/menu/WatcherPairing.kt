@@ -290,7 +290,8 @@ internal class WatcherPairing(
  * `rememberUpdatedState`, so [WatcherPairing.save]'s "is this still the same server" check compares against
  * the address the page is on *now*, which is the Java field's behaviour as `showSetup` rewrote it.
  *
- * @param server the canonical origin (`canonicalServer(settings).orEmpty()`), or `""` before one is saved.
+ * @param server the server the web view was given, so the link is judged against the origin that authorised it;
+ *   `""` before one is saved.
  */
 @Composable
 internal fun rememberWatcherPairing(server: String): WatcherPairing {

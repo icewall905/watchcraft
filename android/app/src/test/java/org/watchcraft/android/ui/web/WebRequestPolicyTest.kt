@@ -269,7 +269,7 @@ class WebRequestPolicyTest {
         // The reader answers, the policy decides: `?tab=account` is a value, and only
         // `isWatcherNotificationSettings` turns it into "not the Watcher page".
         assertEquals("account", queryParameterOf("$server/settings?tab=account", "tab"))
-        // A segment without `=` is not a parameter (the one departure from `Uri`, which answers "" there).
+        // A segment without `=` is not a parameter (a departure from `Uri`, which answers "" there).
         assertNull(queryParameterOf("$server/settings?tab", "tab"))
     }
 
