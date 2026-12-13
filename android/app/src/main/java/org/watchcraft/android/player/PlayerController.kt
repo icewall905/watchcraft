@@ -7,6 +7,9 @@ import androidx.media3.common.C
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.datasource.DataSource
+import android.os.SystemClock
+import android.util.Log
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.session.MediaSession
@@ -136,6 +139,9 @@ class PlayerController(
 
     private val warmer = PlaybackWarmer.forClient(http.client, sources, scope)
 
+    /** `uptimeMillis` of the last [prepare], for the `HubPlay` timing lines. */
+    private var preparedAt = 0L
+
     private val _state = MutableStateFlow(State())
 
     /** Screen-facing state; see [State]. */
@@ -168,6 +174,10 @@ class PlayerController(
 
         override fun onPlaybackStateChanged(playbackState: Int) {
             if (playbackState == Player.STATE_ENDED) reporter.finish()
+        }
+
+        override fun onRenderedFirstFrame() {
+            Log.d(TIMING_TAG, "first frame +${SystemClock.uptimeMillis() - preparedAt} ms")
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -222,6 +232,8 @@ class PlayerController(
         categoryId: Long? = null,
         startPositionMs: Long? = null,
     ): Prepared {
+        preparedAt = SystemClock.uptimeMillis()
+        Log.d(TIMING_TAG, "prepare $videoId")
         // Only fetched when the household actually wants captions: with the default (off) there is no track
         // to select, and waiting for a list nobody asked for would only delay the first frame.
         val wantedCaptions = !settings().captionsLanguage.isNullOrBlank()
@@ -239,6 +251,7 @@ class PlayerController(
         }
 
         val video = detail.value
+        Log.d(TIMING_TAG, "detail +${SystemClock.uptimeMillis() - preparedAt} ms")
         // The track list is in flight next to the detail read; if it is slow the video still starts, and the
         // caption is simply not pre-selected for this one.
         val captions = captionsJob?.let { job -> withTimeoutOrNull(CAPTIONS_BUDGET_MS) { job.await() } }.orEmpty()
@@ -393,7 +406,9 @@ class PlayerController(
      * talk over this one.
      */
     private fun buildPlayer(context: Context): ExoPlayer {
-        val builder = ExoPlayer.Builder(context).setMediaSourceFactory(mediaSources.factory)
+        val builder = ExoPlayer.Builder(context)
+            .setMediaSourceFactory(mediaSources.factory)
+            .setLoadControl(startSoonLoadControl())
         if (deviceClass == DeviceClass.TV) {
             val parameters = DefaultTrackSelector.Parameters.DEFAULT.buildUpon()
                 .setTunnelingEnabled(true)
@@ -413,7 +428,30 @@ class PlayerController(
         }
     }
 
+    /**
+     * Media3's default waits for 2.5 s of media before the first frame (5 s after a stall). On the LAN the
+     * Hub's proxy fills a second in a fraction of that, so the start waits for one second and a refill for two;
+     * the long-term buffer targets stay Media3's own.
+     */
+    private fun startSoonLoadControl(): DefaultLoadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+            DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
+            START_BUFFER_MS,
+            REBUFFER_MS,
+        )
+        .build()
+
     companion object {
+        /** `adb logcat -s HubPlay`: prepare, detail and first-frame times of each start. */
+        private const val TIMING_TAG = "HubPlay"
+
+        /** Media buffered before the first frame; Media3's default is 2.5 s. */
+        const val START_BUFFER_MS = 1_000
+
+        /** Media buffered before playing again after a stall; Media3's default is 5 s. */
+        const val REBUFFER_MS = 2_000
+
         /** How often the SponsorBlock ticker looks at the playhead. */
         const val TICK_MS = 250L
 

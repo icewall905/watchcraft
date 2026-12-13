@@ -39,6 +39,8 @@ import org.watchcraft.android.BuildConfig
 import org.watchcraft.android.ServerAddress
 import org.watchcraft.android.WatcherMessaging
 import org.watchcraft.android.net.ApiResult
+import org.watchcraft.android.player.MediaSourceFactory
+import org.watchcraft.android.player.PlaybackWarmer
 import org.watchcraft.android.ui.menu.HubMenuActions
 import org.watchcraft.android.ui.menu.HubMenuOverlay
 import org.watchcraft.android.ui.menu.MenuText
@@ -429,6 +431,19 @@ private fun HubActivityContent(
     // `wc_profile_<active account>` in accounts mode — and it is display-only, never stamped on a request.
     // Collecting it is what rebuilds `HubContent`, and with it the home view model, after a switch in the page.
     val profileId by container.activeProfile.profileKey.collectAsState()
+    // The home screen's prefetch (hero, then the first card of each row) asks this to build those manifests on the
+    // server ahead of a press: a cold `/manifest.mpd` extracts and probes the streams, which was most of a TV's
+    // multi-second start. One per wiring, on the app scope, so it outlives the home screen's own view model.
+    val warmer = remember(wired) {
+        wired?.let { live ->
+            PlaybackWarmer.forClient(
+                client = live.http.client,
+                sources = MediaSourceFactory(live.http.baseUrl, container.deviceClass.value),
+                scope = scope,
+            )
+        }
+    }
+    DisposableEffect(warmer) { onDispose { warmer?.release() } }
     val content = remember(wired, profileId) {
         wired?.let { live ->
             HubContent(
@@ -437,6 +452,10 @@ private fun HubActivityContent(
                 baseUrl = live.http.baseUrl.toString(),
                 profileId = profileId,
                 watchDeps = container.watchDeps(live),
+                warmVideo = { id ->
+                    Log.d("HubPlay", "warm $id")
+                    warmer?.warm(id)
+                },
             )
         }
     }
