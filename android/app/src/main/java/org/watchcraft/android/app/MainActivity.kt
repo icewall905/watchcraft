@@ -25,6 +25,7 @@ import androidx.compose.ui.platform.LocalContext
 import org.watchcraft.android.BuildConfig
 import org.watchcraft.android.ServerAddress
 import org.watchcraft.android.WatcherMessaging
+import org.watchcraft.android.net.ApiResult
 import org.watchcraft.android.ui.menu.HubMenuActions
 import org.watchcraft.android.ui.menu.HubMenuOverlay
 import org.watchcraft.android.ui.menu.rememberHubMenuController
@@ -65,6 +66,11 @@ import kotlinx.coroutines.launch
  *   collects `container.server` and `container.repositories`, waits for them once when a server is saved, and
  *   hands the result to the shell as [HubContent] — the home screen's two repositories, the profile, and the watch
  *   screen's `WatchDeps`.
+ * - **Who is watching.** The screens are built on `container.activeProfile`: this activity feeds them that
+ *   session's profile (`activeProfileId`, not the DataStore value, so a profile switched in the page reshapes the
+ *   home instead of leaving it cached under the old key) and installs the app's one `401` listener
+ *   ([ApiResult.onUnauthorized]), which marks that session gone. The shell's `HubAuthGate` turns "no profile yet"
+ *   and "session gone" into the web's `/welcome`, where this build signs in and picks a profile.
  * - **The menus (N-11).** One `HubMenuController` and one `HubNavigator` per shell: the navigator is passed to
  *   `HubShell`, which binds it to its own `NavHostController`, and this activity reads `navigator.location` back
  *   for the sheets. The header's "More" opens *page options*, the last tab's opens *Your Hub*, and the "/" slot
@@ -118,6 +124,12 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // The app's one `401` listener (`net/ApiResult.kt` records every session-scoped `401` through it). The
+        // object it feeds is the session the screens are already built on: `ActiveProfile` answers "who is
+        // watching" and, once told the session is gone, is what makes `ui/nav`'s gate open the web's `/welcome`.
+        // Installed here rather than in `HubApp` because this is where the container is first in hand and because
+        // only the shell reacts to it; a recreated activity sets the same lambda again.
+        ApiResult.onUnauthorized(app.container.activeProfile::markUnauthorized)
         enableEdgeToEdge()
         // A restored activity keeps its own state: a notification that opened it is already in `start`.
         openedByWatcher = savedInstanceState == null && intent?.action == WatcherMessaging.OPEN
@@ -210,7 +222,12 @@ private fun HubActivityContent(
 
     // What the native destinations read: the container's repositories, the profile the feed is shaped for, and the
     // player's dependencies. Rebuilt when the client or the profile changes, and never held across a server change.
-    val profileId = known.activeProfileId
+    //
+    // The profile is the *session's*, not the settings': the container's `ActiveProfile` reads the WebView's
+    // `wc_profile_<account>` cookie (with the DataStore value as its fallback), and collecting it here is what makes
+    // a profile switched in the page rebuild `HubContent` — and with it the home view model, which is keyed on this
+    // id — so an already-open home refetches for the new profile instead of keeping the old rows under the old key.
+    val profileId by container.activeProfile.activeProfileId.collectAsState()
     val content = remember(wired, profileId) {
         wired?.let { live ->
             HubContent(
@@ -254,6 +271,10 @@ private fun HubActivityContent(
         // *this* string (same origin, https) and the pairing validates and saves against it, so it must not be
         // derived a second time inside the shell.
         server = server,
+        // The session the shell's auth gate watches: the same object the HTTP client stamps as `X-Profile-Id` and
+        // that `ApiResult`'s `401` listener above marks, so the screens and the requests cannot disagree about who
+        // is watching.
+        activeProfile = container.activeProfile,
         start = start,
         deviceClass = HubTheme.deviceClass,
         nativeScreens = known.nativeScreens,

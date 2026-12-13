@@ -37,6 +37,7 @@ import androidx.navigation.compose.rememberNavController
 import org.watchcraft.android.Feature
 import org.watchcraft.android.R
 import org.watchcraft.android.app.Settings
+import org.watchcraft.android.data.ActiveProfile
 import org.watchcraft.android.ui.menu.HubNavigator
 import org.watchcraft.android.ui.menu.WatcherPairingDialog
 import org.watchcraft.android.ui.menu.rememberHubNavigator
@@ -63,11 +64,20 @@ internal val WatcherUpdates = Route.Web("/watcher#watch-updates")
  * route (`BackOrderTest` pins that ordering). After that: the landing page, then finish unless this is the home
  * app.
  *
+ * The screens sit inside [HubAuthGate]: 0.2.0 signs in and picks a profile in the page, so "who is watching" is a
+ * cookie, and a device without one belongs on `/welcome` rather than on a home feed with no rows. The gate never
+ * hides the address screen, the pages, or Back — the header, rail and bars stay put while it hands over.
+ *
  * @param settings what this device remembered: the nav slots and the start page.
  * @param server the origin the page is on — the *same* string `ui/web` was handed (`app/MainActivity`'s
  *   `server`), never a second derivation of it. The Watcher gate asks that string questions (`sameOrigin`,
  *   `startsWith("https://")`) and the pairing validates and saves against it, so two values would let a link
  *   clicked on one origin be paired to another; the Java had exactly one `server` field for this reason.
+ * @param activeProfile who is watching, from the same container the HTTP client stamps `X-Profile-Id` with. The
+ *   screens are drawn inside [HubAuthGate]: it re-reads that profile's cookies whenever a native route gains
+ *   focus (a profile picked in the page shows up here on the next navigation, no restart) and, when the WebView
+ *   has no profile for this device or a call came back `401`, it sends the viewer to [AuthGate.Welcome] — the
+ *   web's sign-in and profile picker — instead of drawing a screen there is nobody for.
  * @param start the first route of this launch, computed once by the activity ([startRoute], or [WatcherUpdates]
  *   when a notification opened the app).
  * @param nativeScreens the "Native screens" kill switch. Off means every destination is the page — v0.1.29's
@@ -100,6 +110,7 @@ internal val WatcherUpdates = Route.Web("/watcher#watch-updates")
 fun HubShell(
     settings: Settings,
     server: String,
+    activeProfile: ActiveProfile,
     start: Route,
     deviceClass: HubDeviceClass,
     nativeScreens: Boolean,
@@ -252,17 +263,28 @@ fun HubShell(
                     onOpenMenu = onOpenMenu,
                 )
             }
-            HubNavHost(
-                navController = navController,
-                start = start,
+            // `route = current` is `null` until the `NavHost` below has installed its graph and a start
+            // destination, and the gate allows a `null` route — so the screens are composed (and the stack exists)
+            // before the gate can ask for a navigation it would have no graph to make. That is what keeps a device
+            // that opens straight onto a gated screen from being reset before it has a stack.
+            HubAuthGate(
+                activeProfile = activeProfile,
+                route = current,
+                onWelcome = { navController.resetTo(AuthGate.Welcome) },
                 modifier = Modifier.weight(1f).fillMaxHeight(),
-                web = web,
-                actions = actions,
-                onSetupConfigured = { navController.resetTo(landing) },
-                onSetupBackToHub = { if (!navController.popBackStack()) navController.resetTo(landing) },
-                content = content,
-                onWatchClosed = { navController.resetTo(landing) },
-            )
+            ) {
+                HubNavHost(
+                    navController = navController,
+                    start = start,
+                    modifier = Modifier.fillMaxSize(),
+                    web = web,
+                    actions = actions,
+                    onSetupConfigured = { navController.resetTo(landing) },
+                    onSetupBackToHub = { if (!navController.popBackStack()) navController.resetTo(landing) },
+                    content = content,
+                    onWatchClosed = { navController.resetTo(landing) },
+                )
+            }
         }
         if (!television && !fullscreen) {
             HubBottomBar(

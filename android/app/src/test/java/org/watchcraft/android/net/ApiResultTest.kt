@@ -29,6 +29,9 @@ class ApiResultTest {
     @After
     fun stopServers() {
         servers.forEach { it.close() }
+        // The 401 listener is process-wide by design (`app/MainActivity` installs it); a case that installs its own
+        // must not leak into the next one.
+        ApiResult.onUnauthorized(null)
     }
 
     @Test
@@ -57,6 +60,60 @@ class ApiResultTest {
         val result = apiCall(authEndpoint = true) { api(server).status() }
 
         assertEquals(ApiResult.HttpError(401, "wrong password"), result)
+    }
+
+    // ---- the session listener the shell's auth gate watches ------------------------------------------
+
+    @Test
+    fun aSessionScoped401IsRecordedBeforeTheCallerSeesIt() = runBlocking {
+        var recorded = 0
+        ApiResult.onUnauthorized { recorded++ }
+        val server = startServer()
+        server.enqueue(json("""{"detail":"auth required"}""", code = 401))
+
+        assertEquals(ApiResult.Unauthorized, apiCall { api(server).status() })
+        assertEquals(1, recorded)
+    }
+
+    @Test
+    fun aWrongPasswordIsNotASessionLoss() = runBlocking {
+        // The sign-in screen's own 401: the listener must not send the viewer to the sign-in screen they are on.
+        var recorded = 0
+        ApiResult.onUnauthorized { recorded++ }
+        val server = startServer()
+        server.enqueue(json("""{"detail":"wrong password"}""", code = 401))
+
+        val result = apiCall(authEndpoint = true) { api(server).status() }
+
+        assertEquals(ApiResult.HttpError(401, "wrong password"), result)
+        assertEquals(0, recorded)
+    }
+
+    @Test
+    fun successAndOtherErrorsAreNotRecorded() = runBlocking {
+        var recorded = 0
+        ApiResult.onUnauthorized { recorded++ }
+        val server = startServer()
+        server.enqueue(json("""{"mode":"open","bootstrap":false,"accounts":[]}"""))
+        server.enqueue(json("""{"detail":"profile PIN required"}""", code = 403))
+
+        apiCall { api(server).status() }
+        apiCall { api(server).status() }
+
+        assertEquals(0, recorded)
+    }
+
+    @Test
+    fun aClearedListenerIsNotCalled() = runBlocking {
+        var recorded = 0
+        ApiResult.onUnauthorized { recorded++ }
+        ApiResult.onUnauthorized(null)
+        val server = startServer()
+        server.enqueue(json("""{"detail":"auth required"}""", code = 401))
+
+        // No listener is a normal state (no screen is watching): recording a 401 must not fail the call.
+        assertEquals(ApiResult.Unauthorized, apiCall { api(server).status() })
+        assertEquals(0, recorded)
     }
 
     @Test
