@@ -31,6 +31,16 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Native Marquee player support (`48253c5`, 2026-12-13)
+
+- Deployed `f079ff0..48253c5` (backend Jellyfin only; no schema change). `Caps.native` (sent by app 0.2.6's own
+  player) lets Jellyfin direct-play Matroska, switch audio inside the file and embed text/PGS subtitles; the play
+  answer carries `video` (`width`, `height`, `codec`, `framerate`) so the app matches the TV's refresh rate. Web
+  clients send no `native` and get the old profile unchanged.
+- Backup `20261213-native-marquee-48253c5` (code only, `rollback.sh` → `release-f079ff0`). Image
+  `release-48253c5` import-checked; four app services recreated `--wait`, healthy; public `/api/health` 200.
+- App: android-v0.2.6 (`1c74de2`), installed on the Chromecast over adb and compiled `speed-profile`.
+
 ## Deployment record — TV keyboard stays down in The Marquee (`f079ff0`, 2026-12-13)
 
 - Deployed `8b57c7b..f079ff0` (frontend nav engine + its e2e test; no backend or schema change). Automatic focus
