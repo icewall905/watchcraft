@@ -251,7 +251,9 @@ def device_profile(caps: dict) -> dict:
         'TranscodingProfiles': [
             # fMP4 segments: browsers' Media Source Extensions take them natively (MPEG-TS needs transmuxing,
             # which many engines lack). HEVC/AV1 only when this device decodes them; H.264 is always last.
-            {'Container': 'mp4', 'Type': 'Video', 'Protocol': 'hls', 'Context': 'Streaming',
+            # `mpegts` is a last resort the app asks for by itself after its own player refused an fMP4 stream:
+            # MPEG-TS is what the official Jellyfin app plays on the same boxes, and it needs no MSE.
+            {'Container': 'ts' if caps.get('mpegts') else 'mp4', 'Type': 'Video', 'Protocol': 'hls', 'Context': 'Streaming',
              'VideoCodec': ','.join([c for c in ('hevc', 'av1') if caps.get(c)] + ['h264']), 'AudioCodec': 'aac',
              'MaxAudioChannels': '6' if caps.get('surround') else '2', 'BreakOnNonKeyFrames': True, 'MinSegments': 1},
         ],

@@ -156,6 +156,8 @@ data class JfCaps(
     val max_height: Int,
     /** The app's own Media3 player: the server then direct-plays Matroska and in-file subtitles too. */
     val native: Boolean = false,
+    /** Transcode to MPEG-TS segments rather than fMP4: the last-resort stream, see `JfCaps.compatible`. */
+    val mpegts: Boolean = false,
 )
 
 /**

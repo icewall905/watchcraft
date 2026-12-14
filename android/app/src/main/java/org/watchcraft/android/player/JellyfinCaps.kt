@@ -59,3 +59,23 @@ object JellyfinCaps {
     private fun hdr(display: Display): Boolean =
         runCatching { display.hdrCapabilities?.supportedHdrTypes?.isNotEmpty() == true }.getOrDefault(false)
 }
+
+/**
+ * The stream to ask for when what this device claims did not play: 8-bit H.264 and AAC in MPEG-TS.
+ *
+ * [JellyfinCaps.of] reports what the device says it decodes, and the answer can still be wrong for one file.
+ * Asking again with the same caps gets the same stream back: that is how one episode was served as HEVC five
+ * times on 2026-12-13 (three copies, two NVENC encodes) and never started, while the official Jellyfin app
+ * played it as H.264 in MPEG-TS. So the retry has to differ where it counts — the one codec every Android
+ * device decodes in hardware, and the container that needs no Media Source Extensions.
+ */
+fun JfCaps.compatible(): JfCaps = copy(
+    hevc = false,
+    av1 = false,
+    vp9 = false,
+    ac3 = false,
+    surround = false,
+    hdr = false,
+    max_height = if (max_height in 1..1080) max_height else 1080,
+    mpegts = true,
+)

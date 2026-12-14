@@ -436,3 +436,20 @@ def test_native_player_direct_plays_matroska_and_learns_the_frame_rate(fake):
         assert p['video'] == {'width': 1920, 'height': 1080, 'codec': 'hevc', 'framerate': 23.976025}
         info = next(x for x in fake.calls if x.url.path.endswith('/PlaybackInfo'))
         assert json.loads(info.content)['EnableDirectPlay'] is True
+
+
+def test_players_last_resort_asks_for_mpegts_segments(fake):
+    """A stream the app's own player could not start is asked for again as H.264 and AAC in MPEG-TS."""
+    assert jf.device_profile({'max_bitrate': 8_000_000})['TranscodingProfiles'][0]['Container'] == 'mp4'
+    plain = jf.device_profile({'max_bitrate': 8_000_000, 'native': True, 'mpegts': True})
+    assert plain['TranscodingProfiles'][0]['Container'] == 'ts'
+    assert plain['TranscodingProfiles'][0]['VideoCodec'] == 'h264'
+    with TestClient(app) as c:
+        _setup(c)
+        p = c.post(f'/api/jellyfin/items/{MOVIE}/play',
+                   json={'caps': {'native': True, 'mpegts': True}, 'force_transcode': True}).json()
+        assert p['kind'] == 'hls'
+        info = next(x for x in fake.calls if x.url.path.endswith('/PlaybackInfo'))
+        body = json.loads(info.content)
+        assert body['DeviceProfile']['TranscodingProfiles'][0]['Container'] == 'ts'
+        assert body['EnableDirectPlay'] is False and body['AllowVideoStreamCopy'] is False

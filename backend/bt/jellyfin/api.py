@@ -441,6 +441,9 @@ class Caps(BaseModel):
     # The Android app's own player (Media3) rather than a browser: it plays Matroska and in-file subtitles,
     # and switches audio tracks inside a direct-played file.
     native: bool = False
+    # Ask for MPEG-TS segments instead of fMP4 in the transcoding profile. The app's player sets this for its
+    # last-resort attempt: an fMP4 stream it could not start is not the one MPEG-TS delivers.
+    mpegts: bool = False
 
 
 class PlayIn(BaseModel):
