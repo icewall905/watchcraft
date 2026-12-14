@@ -31,6 +31,21 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — A Marquee stream that will not start falls back to plain H.264 (`34a5f7d`, 2026-12-14)
+
+- Deployed `48253c5..34a5f7d` (backend Jellyfin only; no schema change; `android/` excluded). `Caps.mpegts` puts
+  the transcoding profile on MPEG-TS segments, and the app's own player asks for a plain stream — H.264, AAC stereo,
+  1080p SDR — once, at the position that failed. Before this, the retry resent the same caps and Jellyfin answered
+  with the same HEVC: `log_20261213.log` shows one episode served as HEVC five times in one minute (22:03-22:04,
+  three video copies and two `hevc_nvenc` encodes), never fetching a segment past `0.mp4`, while the official
+  Jellyfin app played the same file as H.264 in MPEG-TS. Web clients are unchanged (`mpegts` defaults to false).
+- Backup `20261214-marquee-fallback-34a5f7d` (code only, `rollback.sh` → `release-48253c5`). Image
+  `release-34a5f7d` import-checked inside the image (`Caps` carries `mpegts`; `mpegts=False` → `mp4`, `True` → `ts`,
+  `VideoCodec` `h264`); four app services recreated `--wait`, healthy; local, `wc.tdgs.org` and `hub.tdgs.org`
+  `/api/health` 200, no tracebacks.
+- App: android-v0.2.7 (`a3c65ed`), built and published by the tag workflow. Not installed on the Chromecast yet —
+  V-168 covers that acceptance, together with the episode that started this.
+
 ## Deployment record — Native Marquee player support (`48253c5`, 2026-12-13)
 
 - Deployed `f079ff0..48253c5` (backend Jellyfin only; no schema change). `Caps.native` (sent by app 0.2.6's own
