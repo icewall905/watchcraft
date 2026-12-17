@@ -23,8 +23,9 @@ router = APIRouter()
 OPEN = {"/api/health", "/api/health/frontpage", "/api/auth/status", "/api/auth/login", "/api/auth/bootstrap", "/api/auth/register",
         "/api/auth/device/start", "/api/auth/device/poll"}
 # /api/ext/v1/ is the browser extension (own key, bt/hub/extension.py); /api/public/ serves capability
-# links (the token in the path is the credential); /api/auth/invite/ reads a registration link.
-OPEN_PREFIXES = ("/api/ext/v1/", "/api/public/", "/api/auth/invite/")
+# links (the token in the path is the credential); /api/auth/invite/ reads a registration link;
+# /api/jellyfin/xmedia/ is an external player's expiring media link (bt/jellyfin/api.py xmedia).
+OPEN_PREFIXES = ("/api/ext/v1/", "/api/public/", "/api/auth/invite/", "/api/jellyfin/xmedia/")
 
 
 def _https(request: Request) -> bool:

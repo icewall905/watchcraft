@@ -1,0 +1,327 @@
+#!/usr/bin/env python3
+"""wc-mpv-bridge: The Marquee hands its films to mpv on the projector box.
+
+Chromium cannot hardware-decode video on that box (display on an NVIDIA card; VA-API on either GPU fails
+in Chromium), so a film played in the page is decoded on the CPU and HEVC does not play at all. mpv decodes
+on the GPU (NVDEC), plays every codec and container, tone-maps HDR and sends 5.1/7.1 to the receiver.
+
+The Hub opens with ?player=mpv (bt-mode); its play page then asks the backend for expiring, cookie-free
+media links (`external: true`, /api/jellyfin/xmedia/) and POSTs them here. The page stays open under mpv,
+polls /status and reports progress to Jellyfin with its own session, so resume and "played" keep working.
+
+Listens on 127.0.0.1 only; answers only The Hub's origins (WC_MPV_ORIGINS) and plays only that origin's
+/api/jellyfin/xmedia/ links. Stdlib only. Installed as /home/console/bin/wc-mpv-bridge, started by bt-mode.
+
+    GET  /hello   -> {"ok": true, "player": "mpv", "version": N}
+    POST /play    {url, title?, start_s?, aid?, sid?, sub_files?, framerate?}
+    GET  /status  -> {state: idle|starting|playing|ended, position, duration, paused, title, error}
+    POST /stop
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import signal
+import socket
+import subprocess
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+VERSION = 1
+PORT = int(os.environ.get('WC_MPV_PORT', '47810'))
+ORIGINS = re.compile(os.environ.get(
+    'WC_MPV_ORIGINS',
+    r'^(https://(hub|thehub|wc|watchcraft)\.(tdgs\.org|lan|nygaardboysen\.dk)|http://(10\.0\.10\.73|10\.0\.2\.16):6646)$'))
+HOSTS = {f'127.0.0.1:{PORT}', f'localhost:{PORT}'}  # DNS-rebinding guard
+RUN = os.environ.get('XDG_RUNTIME_DIR') or '/tmp'
+SOCK = os.path.join(RUN, 'wc-mpv.sock')
+HERE = os.path.dirname(os.path.realpath(__file__))
+INPUT_CONF = os.environ.get('WC_MPV_INPUT') or next(
+    (p for p in (os.path.expanduser('~/.config/wc-mpv/input.conf'), os.path.join(HERE, 'wc-mpv-input.conf'))
+     if os.path.exists(p)), '')
+LOG = os.path.expanduser('~/.local/share/wc-mpv.log')
+BROWSER_CLASS = os.environ.get('WC_MPV_BROWSER_CLASS', 'bt-app')
+
+lock = threading.Lock()
+state: dict = {'state': 'idle', 'position': 0.0, 'duration': 0.0, 'paused': False, 'title': '', 'error': ''}
+proc: subprocess.Popen | None = None
+restore_rate: tuple[str, str, str] | None = None  # (output, mode, rate) to put back after a 50 Hz film
+
+
+def log(msg: str) -> None:
+    print(time.strftime('[%H:%M:%S] ') + msg, flush=True)
+
+
+# ---------------------------------------------------------------- mpv IPC
+
+def ipc(*commands: list) -> list:
+    """Send commands over mpv's JSON IPC; return each reply's data (None on error)."""
+    out: list = [None] * len(commands)
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
+            s.settimeout(0.5)
+            s.connect(SOCK)
+            for i, c in enumerate(commands):
+                s.sendall(json.dumps({'command': c, 'request_id': i + 1}).encode() + b'\n')
+            buf, need = b'', set(range(1, len(commands) + 1))
+            while need:
+                chunk = s.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+                *lines, buf = buf.split(b'\n')
+                for line in lines:
+                    try:
+                        m = json.loads(line)
+                    except ValueError:
+                        continue
+                    rid = m.get('request_id')
+                    if rid in need:
+                        need.discard(rid)
+                        if m.get('error') == 'success':
+                            out[rid - 1] = m.get('data')
+    except OSError:
+        pass
+    return out
+
+
+def watch(p: subprocess.Popen) -> None:
+    """Follow one mpv run: refresh position while it plays, then mark it ended and give the browser back."""
+    while p.poll() is None:
+        pos, dur, paused = ipc(['get_property', 'time-pos'], ['get_property', 'duration'], ['get_property', 'pause'])
+        with lock:
+            if proc is p:
+                if pos is not None:
+                    state.update(state='playing', position=float(pos))
+                if dur:
+                    state['duration'] = float(dur)
+                if paused is not None:
+                    state['paused'] = bool(paused)
+        time.sleep(1)
+    with lock:
+        mine = proc is p
+        if mine:
+            state['state'] = 'ended'
+            if p.returncode not in (0, 4) and not state['position']:  # 4 = quit by signal/stop
+                state['error'] = f'mpv exited with code {p.returncode} (see {LOG})'
+    log(f'mpv exited ({p.returncode}) at {state["position"]:.0f}s')
+    if mine:
+        put_back_rate()
+        focus_browser()
+
+
+def focus_browser() -> None:
+    if not shutil.which('xdotool'):
+        return
+    try:
+        ids = subprocess.run(['xdotool', 'search', '--class', BROWSER_CLASS], capture_output=True, text=True,
+                             timeout=3).stdout.split()
+        if ids:
+            subprocess.run(['xdotool', 'windowactivate', ids[-1]], timeout=3, capture_output=True)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+# ---------------------------------------------------------------- display rate
+
+def _xrandr_current() -> tuple[str, str, str] | None:
+    try:
+        out = subprocess.run(['xrandr', '--current'], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    output = None
+    for line in out.splitlines():
+        if ' connected' in line:
+            output = line.split()[0]
+        elif output and '*' in line:
+            mode, *rates = line.split()
+            rate = next((r.rstrip('*+') for r in rates if '*' in r), None)
+            return (output, mode, rate) if rate else None
+    return None
+
+
+def _has_rate(output: str, mode: str, rate: str) -> bool:
+    out = subprocess.run(['xrandr', '--current'], capture_output=True, text=True, timeout=5).stdout
+    on = False
+    for line in out.splitlines():
+        if not line.startswith(' '):
+            on = line.startswith(output + ' ')
+        elif on and line.split()[0] == mode:
+            return any(r.rstrip('*+').startswith(rate) for r in line.split()[1:])
+    return False
+
+
+def match_rate(fps: float | None) -> None:
+    """PAL films (25/50 fps) judder at 60 Hz: switch to 50 Hz while they play. The projector offers no 24 Hz."""
+    global restore_rate
+    if not fps or not (24.9 <= fps <= 25.1 or 49.9 <= fps <= 50.1) or not shutil.which('xrandr'):
+        return
+    cur = _xrandr_current()
+    if not cur or cur[2].startswith('50') or not _has_rate(cur[0], cur[1], '50'):
+        return
+    if subprocess.run(['xrandr', '--output', cur[0], '--mode', cur[1], '--rate', '50'], timeout=10).returncode == 0:
+        restore_rate = cur
+        log(f'display {cur[1]} {cur[2]} -> 50 Hz for a {fps:g} fps film')
+
+
+def put_back_rate() -> None:
+    global restore_rate
+    if restore_rate:
+        output, mode, rate = restore_rate
+        restore_rate = None
+        subprocess.run(['xrandr', '--output', output, '--mode', mode, '--rate', rate], timeout=10)
+        log(f'display back to {mode} {rate}')
+
+
+# ---------------------------------------------------------------- play / stop
+
+def stop(wait: float = 3) -> None:
+    global proc
+    with lock:
+        p = proc
+    if not p or p.poll() is not None:
+        return
+    ipc(['quit'])
+    try:
+        p.wait(wait)
+    except subprocess.TimeoutExpired:
+        p.terminate()
+        try:
+            p.wait(2)
+        except subprocess.TimeoutExpired:
+            p.kill()
+
+
+def play(body: dict, origin: str) -> dict:
+    global proc
+    prefix = origin + '/api/jellyfin/xmedia/'
+    url = body.get('url')
+    if not isinstance(url, str) or not url.startswith(prefix):
+        raise ValueError('url must be this origin\'s /api/jellyfin/xmedia/ link')
+    subs = [s for s in body.get('sub_files') or [] if isinstance(s, str)]
+    if any(not s.startswith(prefix) for s in subs):
+        raise ValueError('subtitle links must be this origin\'s /api/jellyfin/xmedia/ links')
+    title = str(body.get('title') or 'The Marquee')[:200]
+    start = float(body.get('start_s') or 0)
+    stop()
+    try:
+        os.unlink(SOCK)
+    except FileNotFoundError:
+        pass
+    args = [
+        'mpv', '--fs', '--force-window=immediate', '--idle=no', '--keep-open=no', '--ytdl=no',
+        '--hwdec=nvdec,auto-safe', '--vo=gpu-next',
+        '--audio-channels=7.1,5.1,stereo', '--cache=yes', '--demuxer-max-bytes=1GiB', '--demuxer-readahead-secs=60',
+        '--x11-name=wc-mpv', f'--title={title}', f'--force-media-title={title}',
+        f'--input-ipc-server={SOCK}', f'--log-file={LOG}', '--msg-level=all=warn',
+    ]
+    if INPUT_CONF:
+        args.append(f'--input-conf={INPUT_CONF}')
+    if start > 1:
+        args.append(f'--start={start:.1f}')
+    aid, sid = body.get('aid'), body.get('sid')
+    if isinstance(aid, int) and aid > 0:
+        args.append(f'--aid={aid}')
+    if sid == 'no' or (isinstance(sid, int) and sid > 0):
+        args.append(f'--sid={sid}')
+    args += [f'--sub-file={s}' for s in subs]
+    args += ['--', url]
+    fps = body.get('framerate')
+    match_rate(float(fps) if isinstance(fps, (int, float)) else None)
+    env = {**os.environ, '__GLX_VENDOR_LIBRARY_NAME': os.environ.get('__GLX_VENDOR_LIBRARY_NAME', 'nvidia')}
+    with lock:
+        state.update(state='starting', position=start, duration=float(body.get('duration_s') or 0), paused=False,
+                     title=title, error='')
+        proc = subprocess.Popen(args, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL)
+        p = proc
+    log(f'playing "{title}" from {start:.0f}s')
+    threading.Thread(target=watch, args=(p,), daemon=True).start()
+    return {'ok': True}
+
+
+# ---------------------------------------------------------------- HTTP
+
+class Handler(BaseHTTPRequestHandler):
+    server_version = 'wc-mpv-bridge'
+
+    def log_message(self, fmt, *a):  # quiet: /status is polled
+        pass
+
+    def _origin(self) -> str | None:
+        o = self.headers.get('Origin') or ''
+        return o if ORIGINS.match(o) and self.headers.get('Host') in HOSTS else None
+
+    def _send(self, code: int, data: dict | None = None) -> None:
+        body = json.dumps(data or {}).encode()
+        self.send_response(code)
+        o = self._origin()
+        if o:
+            self.send_header('Access-Control-Allow-Origin', o)
+            self.send_header('Vary', 'Origin')
+        self.send_header('Content-Type', 'application/json')
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        o = self._origin()
+        if not o:
+            return self._send(403, {'error': 'origin not allowed'})
+        self.send_response(204)
+        self.send_header('Access-Control-Allow-Origin', o)
+        self.send_header('Vary', 'Origin')
+        self.send_header('Access-Control-Allow-Methods', 'GET, POST, OPTIONS')
+        self.send_header('Access-Control-Allow-Headers', 'content-type')
+        self.send_header('Access-Control-Allow-Private-Network', 'true')
+        self.send_header('Access-Control-Max-Age', '600')
+        self.end_headers()
+
+    def do_GET(self):
+        if not self._origin():
+            return self._send(403, {'error': 'origin not allowed'})
+        if self.path == '/hello':
+            return self._send(200, {'ok': True, 'player': 'mpv', 'version': VERSION})
+        if self.path == '/status':
+            with lock:
+                return self._send(200, dict(state))
+        self._send(404, {'error': 'not found'})
+
+    def do_POST(self):
+        origin = self._origin()
+        if not origin:
+            return self._send(403, {'error': 'origin not allowed'})
+        try:
+            n = int(self.headers.get('Content-Length') or 0)
+            body = json.loads(self.rfile.read(min(n, 65536)) or b'{}') if n else {}
+            if self.path == '/play':
+                return self._send(200, play(body, origin))
+            if self.path == '/stop':
+                stop()
+                return self._send(200, {'ok': True})
+        except (ValueError, TypeError) as e:
+            return self._send(400, {'error': str(e)})
+        except OSError as e:
+            return self._send(500, {'error': f'could not start mpv: {e}'})
+        self._send(404, {'error': 'not found'})
+
+
+def main() -> None:
+    srv = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
+
+    def bye(*_):
+        stop(1)
+        put_back_rate()
+        os._exit(0)
+    signal.signal(signal.SIGTERM, bye)
+    signal.signal(signal.SIGINT, bye)
+    log(f'wc-mpv-bridge {VERSION} on 127.0.0.1:{PORT}, input {INPUT_CONF or "mpv defaults"}')
+    srv.serve_forever()
+
+
+if __name__ == '__main__':
+    main()

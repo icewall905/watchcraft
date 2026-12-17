@@ -453,3 +453,42 @@ def test_players_last_resort_asks_for_mpegts_segments(fake):
         body = json.loads(info.content)
         assert body['DeviceProfile']['TranscodingProfiles'][0]['Container'] == 'ts'
         assert body['EnableDirectPlay'] is False and body['AllowVideoStreamCopy'] is False
+
+
+def test_external_player_gets_expiring_cookie_free_links(fake, monkeypatch):
+    from bt import auth
+    from bt.jellyfin import api as jfa
+    assert '/api/jellyfin/xmedia/t/videos/x'.startswith(auth.OPEN_PREFIXES)
+    assert not '/api/jellyfin/media/t/videos/x'.startswith(auth.OPEN_PREFIXES)
+    with TestClient(app) as c:
+        _setup(c)
+        p = c.post(f'/api/jellyfin/items/{MOVIE}/play', json={'external': True, 'caps': {'native': True}}).json()
+        assert p['url'].startswith('/api/jellyfin/xmedia/') and TOKEN not in p['url']
+        xtoken = p['url'].split('/')[4]
+        assert xtoken != p['session']  # progress still goes through the signed-in page's session
+        r = c.get(p['url'], headers={'Range': 'bytes=0-9'})
+        assert r.status_code == 206 and r.content == b'0123456789'
+        # Only its own item, only with a valid signature, only until it expires.
+        assert c.get(f'/api/jellyfin/xmedia/{xtoken}/videos/{"f" * 32}/stream').status_code == 403
+        assert c.get(f'/api/jellyfin/xmedia/{xtoken}x/videos/{MOVIE}/stream').status_code == 403
+        assert c.get(f'/api/jellyfin/xmedia/{p["session"]}/videos/{MOVIE}/stream').status_code == 403
+        monkeypatch.setattr(jfa, 'XMEDIA_TTL', -1)
+        r = c.get(p['url'])
+        assert r.status_code == 403 and 'expired' in r.text
+        # Without `external` the links stay cookie-bound.
+        assert c.post(f'/api/jellyfin/items/{MOVIE}/play', json={}).json()['url'].startswith('/api/jellyfin/media/')
+
+
+def test_external_hls_playlist_and_subtitles_stay_external(fake):
+    fake.direct = False
+    with TestClient(app) as c:
+        _setup(c)
+        p = c.post(f'/api/jellyfin/items/{MOVIE}/play', json={'external': True, 'force_transcode': True}).json()
+        assert p['kind'] == 'hls' and p['url'].startswith('/api/jellyfin/xmedia/')
+        xtoken = p['url'].split('/')[4]
+        subs = {s['index']: s for s in p['subtitles']}
+        assert subs[3]['url'].startswith(f'/api/jellyfin/xmedia/{xtoken}/')
+        m3u8 = c.get(p['url'])
+        assert m3u8.status_code == 200 and TOKEN not in m3u8.text
+        assert f'URI="/api/jellyfin/xmedia/{xtoken}/videos/{MOVIE}/subs.m3u8"' in m3u8.text
+        assert '/api/jellyfin/media/' not in m3u8.text

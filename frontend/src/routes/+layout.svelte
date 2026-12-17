@@ -31,6 +31,7 @@
 	import { immersive } from '$lib/stores/immersive.svelte';
 	import { inAndroidApp, isHubPath, landingPath } from '$lib/navigation';
 	import { markNavigation } from '$lib/backCache';
+	import { rememberPlayerChoice } from '$lib/jellyfin/external';
 
 	let { children }: { children: Snippet } = $props();
 	// SvelteKit keeps a history index in history.state; back only pops entries this app created.
@@ -79,6 +80,7 @@
 
 	onMount(() => {
 		if (publicShare) return;
+		rememberPlayerChoice(page.url); // ?player=mpv: this device plays The Marquee in mpv
 		deviceMode.init();
 		session.init();
 		agent.start();

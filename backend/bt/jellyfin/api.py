@@ -13,7 +13,7 @@ import urllib.parse as up
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
-from itsdangerous import BadSignature, URLSafeSerializer
+from itsdangerous import BadSignature, SignatureExpired, URLSafeSerializer, URLSafeTimedSerializer
 from pydantic import BaseModel, Field
 from sqlmodel import select
 
@@ -29,6 +29,10 @@ from .models import JellyfinLink
 router = APIRouter(prefix='/jellyfin', tags=['jellyfin'])
 _sig = URLSafeSerializer(SECRET, salt='jellyfin-media')
 _trailer_sig = URLSafeSerializer(SECRET, salt='jellyfin-trailer')
+# Cookie-free media links for an external player on the device (mpv on the projector box): the link is the
+# credential, so it expires (XMEDIA_TTL) and opens only its own playback session's item, like the media token.
+_xsig = URLSafeTimedSerializer(SECRET, salt='jellyfin-external')
+XMEDIA_TTL = 12 * 3600
 
 ID = r'^[0-9a-fA-F-]{32,36}$'
 LIST_FIELDS = 'Overview,Genres,PrimaryImageAspectRatio,ChildCount,ProductionYear,OfficialRating,PremiereDate'
@@ -107,13 +111,18 @@ def _drop_param(url: str, name: str) -> str:
     return up.urlunsplit((p.scheme, p.netloc, p.path, up.urlencode(q), ''))
 
 
-def _media_url(token: str, jellyfin_url: str) -> str:
-    """Absolute or root-relative Jellyfin URL → proxied path."""
+def _media_url(token: str, jellyfin_url: str, route: str = 'media') -> str:
+    """Absolute or root-relative Jellyfin URL → proxied path (`route` 'xmedia' for an external player's link)."""
     path = _strip_keys(jellyfin_url)
     base_path = up.urlsplit(jf.config().get('url', '')).path.rstrip('/')
     if base_path and path.startswith(base_path + '/'):
         path = path[len(base_path):]
-    return f'/api/jellyfin/media/{token}{path if path.startswith("/") else "/" + path}'
+    return f'/api/jellyfin/{route}/{token}{path if path.startswith("/") else "/" + path}'
+
+
+def _external(url: str, token: str, xtoken: str) -> str:
+    prefix = f'/api/jellyfin/media/{token}/'
+    return f'/api/jellyfin/xmedia/{xtoken}/' + url[len(prefix):] if url.startswith(prefix) else url
 
 
 # ---------------------------------------------------------------- setup
@@ -490,6 +499,9 @@ class PlayIn(BaseModel):
     subtitle_index: int | None = Field(None, ge=-1, le=1000)
     media_source_id: str | None = Field(None, pattern=ID)
     force_transcode: bool = False
+    # An external player on this device (mpv) fetches the media without the browser's cookie: return
+    # expiring capability links (/xmedia/) instead of the cookie-bound ones.
+    external: bool = False
 
 
 def _next_episode(link: JellyfinLink, pid: int, raw: dict):
@@ -547,6 +559,12 @@ def play(item_id: str, body: PlayIn, pid: int = Depends(require_jellyfin)):
             s['url'] = _media_url(token, f'/Videos/{item_id}/{src["Id"]}/Subtitles/{s["index"]}/0/Stream.vtt')
         s['burned'] = raw_s.get('DeliveryMethod') == 'Encode'
         subs.append(s)
+    if body.external:
+        xtoken = _xsig.dumps({'p': pid, 'i': item_id, 'm': src['Id'], 's': play_session})
+        url = _external(url, token, xtoken)
+        for s in subs:
+            if s.get('url'):
+                s['url'] = _external(s['url'], token, xtoken)
     reasons = up.parse_qs(up.urlsplit(src.get('TranscodingUrl') or '').query).get('TranscodeReasons', [''])[0]
     _call(link, 'POST', '/Sessions/Playing', json={
         'ItemId': item_id, 'MediaSourceId': src['Id'], 'PlaySessionId': play_session, 'CanSeek': True,
@@ -687,7 +705,7 @@ _RANGE_RE = re.compile(r'^bytes=\d*-\d*$')
 _URI_ATTR = re.compile(r'URI="([^"]+)"')
 
 
-def _rewrite_playlist(text: str, token: str) -> str:
+def _rewrite_playlist(text: str, token: str, route: str = 'media') -> str:
     def fix(uri: str) -> str:
         if '://' in uri:
             base = jf.config().get('url', '')
@@ -695,7 +713,7 @@ def _rewrite_playlist(text: str, token: str) -> str:
                 return uri  # leave foreign URLs alone; the player will fail rather than leak
             uri = uri[len(base):]
         if uri.startswith('/'):
-            return _media_url(token, uri)
+            return _media_url(token, uri, route)
         return _strip_keys(uri)
     out = []
     for line in text.splitlines():
@@ -741,7 +759,24 @@ def _link_or_404(pid: int) -> JellyfinLink:
 
 @router.get('/media/{token}/{path:path}')
 async def media(token: str, path: str, request: Request):
-    m = _read_media_token(token)
+    return await _proxy_media(_read_media_token(token), token, 'media', path, request)
+
+
+@router.get('/xmedia/{xtoken}/{path:path}')
+async def xmedia(xtoken: str, path: str, request: Request):
+    """The external player's media link: open without a sign-in (auth.OPEN_PREFIXES), valid XMEDIA_TTL."""
+    try:
+        m = _xsig.loads(xtoken, max_age=XMEDIA_TTL)
+    except SignatureExpired as e:
+        raise HTTPException(403, 'media link expired') from e
+    except BadSignature as e:
+        raise HTTPException(403, 'bad media link') from e
+    if not isinstance(m, dict) or not {'p', 'i', 'm', 's'} <= m.keys():
+        raise HTTPException(403, 'bad media link')
+    return await _proxy_media(m, xtoken, 'xmedia', path, request)
+
+
+async def _proxy_media(m: dict, token: str, route: str, path: str, request: Request):
     parts = path.split('/')
     # Jellyfin writes item ids with or without dashes depending on the endpoint.
     if len(parts) < 3 or parts[0].lower() != 'videos' or parts[1].replace('-', '').lower() != m['i'].replace('-', '').lower():
@@ -760,7 +795,7 @@ async def media(token: str, path: str, request: Request):
             text = (await resp.aread()).decode('utf-8', 'replace')
         finally:
             await resp.aclose()
-        return Response(_rewrite_playlist(text, token), media_type='application/vnd.apple.mpegurl',
+        return Response(_rewrite_playlist(text, token, route), media_type='application/vnd.apple.mpegurl',
                         headers={'cache-control': 'no-store'})
     return _stream(resp, 'no-store')
 

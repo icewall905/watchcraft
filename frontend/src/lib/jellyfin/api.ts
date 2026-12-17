@@ -27,10 +27,15 @@ export type TrailerState = {
 export type Status = { configured: boolean; allowed: boolean; linked: boolean; user_name: string; is_admin: boolean; server_name: string; version: string };
 export type Home = { resume: Item[]; next_up: Item[]; views: Item[]; latest: { view: Item; items: Item[] }[] };
 export type Caps = { hevc: boolean; av1: boolean; vp9: boolean; ac3: boolean; surround: boolean; hdr: boolean; max_height: number };
-export type PlayIn = { caps: Caps; max_bitrate?: number; start_s?: number; audio_index?: number | null; subtitle_index?: number | null; force_transcode?: boolean };
+export type PlayIn = {
+	caps: Caps & { native?: boolean }; max_bitrate?: number; start_s?: number; audio_index?: number | null; subtitle_index?: number | null; force_transcode?: boolean;
+	/** For an external player on this device (mpv): expiring cookie-free media links. */
+	external?: boolean;
+};
 export type Play = {
 	session: string; method: 'DirectPlay' | 'DirectStream' | 'Transcode'; kind: 'file' | 'hls'; url: string; start_s: number; duration_s: number;
 	audio: Track[]; subtitles: Track[]; audio_index: number | null; subtitle_index: number | null; transcode_reasons: string[]; item: Item; next: Item | null;
+	video?: { width: number | null; height: number | null; codec: string | null; framerate: number | null } | null;
 };
 export type Playing = {
 	method: string | null;

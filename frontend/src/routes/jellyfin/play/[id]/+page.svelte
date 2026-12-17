@@ -7,6 +7,7 @@
 	import { loadShakaHls } from '$lib/player/shaka';
 	import { QUALITIES, deviceCaps, fmtTime, jellyfin, setCastGrant, type Play, type Playing } from '$lib/jellyfin/api';
 	import { playback } from '$lib/stores/playback.svelte';
+	import { externalCaps, externalWanted, mpv, type ExternalStatus } from '$lib/jellyfin/external';
 
 	const id = $derived(page.params.id ?? '');
 
@@ -36,9 +37,20 @@
 	let progressTimer: ReturnType<typeof setInterval> | undefined;
 	let infoTimer: ReturnType<typeof setInterval> | undefined;
 	let nextTimer: ReturnType<typeof setInterval> | undefined;
+	// Playing in mpv on this device (lib/jellyfin/external.ts): the page stays under it and reports progress.
+	let ext = $state<ExternalStatus | null>(null);
+	let extTimer: ReturnType<typeof setInterval> | undefined;
+	let extReported = 0;
 
 	async function teardown(position?: number) {
 		const s = info?.session;
+		if (ext) {
+			clearInterval(extTimer);
+			if (ext.state !== 'ended') void mpv.stop();
+			if (s) void jellyfin.progress(s, position ?? ext.position, true, 'stopped', true).catch(() => {});
+			ext = null;
+			return;
+		}
 		if (s) void jellyfin.progress(s, position ?? video?.currentTime ?? 0, true, 'stopped', true).catch(() => {});
 		clearInterval(progressTimer);
 		if (shakaPlayer) {
@@ -96,6 +108,84 @@
 		}
 	}
 
+	/** Hand the title to mpv; false when the bridge is missing or mpv would not start (the page plays it then). */
+	async function loadExternal(itemId: string): Promise<boolean> {
+		const mine = ++loadSeq;
+		if (!(await mpv.available()) || mine !== loadSeq) return false;
+		loading = true;
+		failed = '';
+		const startParam = page.url.searchParams.get('start');
+		let r: Play;
+		try {
+			r = await jellyfin.play(itemId, {
+				caps: externalCaps(), max_bitrate: QUALITIES[0].bitrate, external: true,
+				start_s: startParam != null ? Number(startParam) || 0 : undefined
+			});
+		} catch (e) {
+			if (mine === loadSeq) { failed = (e as Error).message || 'Jellyfin could not start this.'; loading = false; }
+			return true;
+		}
+		if (mine !== loadSeq) return true;
+		info = r;
+		duration = r.duration_s;
+		current = r.start_s;
+		// mpv numbers each kind of track from 1 in file order, which is Jellyfin's order for in-file streams.
+		const inFile = r.subtitles.filter((t) => !t.external);
+		const sub = r.subtitles.find((t) => t.index === r.subtitle_index);
+		const aid = r.audio.findIndex((a) => a.index === r.audio_index) + 1;
+		const subFile = sub?.external && sub.url ? new URL(sub.url, location.origin).href : null;
+		const sid = !sub ? 'no' as const : subFile ? inFile.length + 1 : inFile.findIndex((t) => t.index === sub.index) + 1;
+		const t = r.item.type === 'Episode' ? `${r.item.series_name} · S${r.item.season ?? '?'}E${r.item.episode ?? '?'} · ${r.item.name}` : r.item.name;
+		try {
+			await mpv.play({
+				url: new URL(r.url, location.origin).href, title: t, start_s: r.start_s, duration_s: r.duration_s,
+				aid: aid > 0 ? aid : undefined, sid: sid === 'no' || sid > 0 ? sid : undefined,
+				sub_files: subFile ? [subFile] : undefined, framerate: r.video?.framerate ?? null
+			});
+		} catch (e) {
+			console.warn('mpv handoff failed, playing here', e);
+			void jellyfin.progress(r.session, r.start_s, true, 'stopped', true).catch(() => {});
+			info = null;
+			return false;
+		}
+		if (mine !== loadSeq) return true;
+		loading = false;
+		ext = { state: 'starting', position: r.start_s, duration: r.duration_s, paused: false, title: t, error: '' };
+		extReported = Date.now();
+		clearInterval(extTimer);
+		extTimer = setInterval(() => void pollExternal(mine), 2000);
+		return true;
+	}
+
+	async function pollExternal(mine: number) {
+		const st = await mpv.status().catch(() => null);
+		if (mine !== loadSeq || !ext || !info) return;
+		if (!st) return; // bridge restarting; keep the last known position
+		ext = st;
+		if (st.position) current = st.position;
+		if (st.duration) duration = st.duration;
+		if (st.state === 'ended') {
+			clearInterval(extTimer);
+			const finished = duration > 0 && current >= duration - 90;
+			void jellyfin.progress(info.session, finished ? duration : current, true, 'stopped', true).catch(() => {});
+			if (st.error) { failed = st.error; ext = null; info = null; return; }
+			ext = null;
+			if (finished && info.next) return void goto(`/jellyfin/play/${info.next.id}?start=0`, { replaceState: true });
+			exit();
+			return;
+		}
+		if (Date.now() - extReported >= 10_000) {
+			extReported = Date.now();
+			void jellyfin.progress(info.session, current, st.paused).catch(() => {});
+		}
+	}
+
+	async function playHere() {
+		const at = current;
+		await teardown(at);
+		await load(id, { start: at });
+	}
+
 	function applyText() {
 		if (!video) return;
 		for (const t of Array.from(video.textTracks)) {
@@ -105,6 +195,7 @@
 	}
 
 	function report() {
+		if (ext) return; // pollExternal reports for mpv
 		if (info && video) void jellyfin.progress(info.session, video.currentTime, video.paused).catch(() => {});
 	}
 
@@ -187,6 +278,10 @@
 	});
 
 	function onKey(key: NavKey, e: KeyboardEvent): boolean {
+		if (ext) {
+			if (key === 'back') { void mpv.stop(); return true; }
+			return false; // the overlay's buttons take the rest
+		}
 		switch (key) {
 			case 'playpause':
 				if (e.key === ' ' || e.key.startsWith('Media')) return togglePlay(), true;
@@ -223,7 +318,7 @@
 
 	let offKeys: (() => void) | null = null;
 	const onHide = () => { if (document.visibilityState === 'hidden') report(); };
-	const onPageHide = () => { if (info && video) void jellyfin.progress(info.session, video.currentTime, true, 'stopped', true).catch(() => {}); };
+	const onPageHide = () => { if (ext) return; if (info && video) void jellyfin.progress(info.session, video.currentTime, true, 'stopped', true).catch(() => {}); };
 	onMount(() => {
 		offKeys = nav.handleKeys(onKey);
 		document.addEventListener('visibilitychange', onHide);
@@ -231,10 +326,16 @@
 	});
 	$effect(() => {
 		const v = id;
-		if (v && video) untrack(() => { void teardown().then(() => load(v)); });
+		if (v && video) untrack(() => {
+			void teardown().then(async () => {
+				if (externalWanted() && await loadExternal(v)) return;
+				await load(v);
+			});
+		});
 	});
 	onDestroy(() => {
 		loadSeq++;
+		clearInterval(extTimer);
 		offKeys?.();
 		clearTimeout(hideTimer);
 		clearInterval(nextTimer);
@@ -254,7 +355,7 @@
 <svelte:head><title>{info?.item.name ?? 'Playing'} · The Marquee</title></svelte:head>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="player" class:hide={!controls && !menu && !paused} onpointermove={poke}>
+<div class="player" class:hide={!controls && !menu && !paused} class:external={!!ext} onpointermove={poke}>
 	<video
 		bind:this={video}
 		bind:paused
@@ -273,6 +374,19 @@
 	</video>
 
 	{#if loading || buffering}<div class="spin" aria-label="Loading"></div>{/if}
+
+	{#if ext}
+		<div class="ext">
+			<p class="where">Playing in mpv</p>
+			<h1>{ext.title || title}</h1>
+			<div class="bar"><i style:width="{duration ? (current / duration) * 100 : 0}%"></i></div>
+			<p class="time">{ext.state === 'starting' ? 'Starting…' : ext.paused ? 'Paused' : ''} {fmtTime(current)} / {fmtTime(duration)}</p>
+			<div class="row">
+				<button class="btn primary" use:focusable={{ group: 'jf-ext', autofocus: true, onSelect: () => void mpv.stop() }}>Stop</button>
+				<button class="btn" use:focusable={{ group: 'jf-ext', onSelect: () => void playHere() }}>Play in this window instead</button>
+			</div>
+		</div>
+	{/if}
 
 	{#if failed}
 		<div class="fail" use:navScope={{ onBack: exit }}>
@@ -369,6 +483,11 @@
 	.player { position: fixed; inset: 0; z-index: 50; background: #000; color: #fff; }
 	video { width: 100%; height: 100%; object-fit: contain; }
 	.player.hide { cursor: none; }
+	.player.external video, .player.external .top, .player.external .bottom { display: none; }
+	.ext { position: absolute; inset: 0; display: grid; place-content: center; gap: 1rem; padding: 2rem; text-align: center; max-width: 48rem; margin: auto; }
+	.ext h1 { margin: 0; font-size: var(--fs-xl, 2rem); }
+	.ext .where { margin: 0; color: #fffa; text-transform: uppercase; letter-spacing: 0.08em; font-size: var(--fs-sm); }
+	.ext .row { justify-content: center; }
 	.player.hide .top, .player.hide .bottom { opacity: 0; pointer-events: none; }
 	.top, .bottom { position: absolute; left: 0; right: 0; padding: 1rem var(--gutter, 1.5rem); transition: opacity var(--dur-calm) var(--ease-calm); }
 	.top { top: 0; display: flex; gap: 1rem; align-items: center; background: linear-gradient(#000c, transparent); }
