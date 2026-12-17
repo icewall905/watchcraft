@@ -49,6 +49,26 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Marquee search, Jellyseerr, captured media as files (`011b731`, 2026-12-17)
+
+- Deployed `34a5f7d..011b731` (37 non-`android/` paths; no app release, `android/` unchanged since `android-v0.2.7`).
+  Marquee: on-screen keyboard OK submits the search; Jellyseerr search/title/person pages, Add to wanted, discovery
+  rows (needs URL + API key in Settings → Jellyfin, not set yet); More like this; smoother cards. Captured media
+  moved out of the DB (`capturedasset.path`, `<data>/assets/`).
+- Backup `20261217-marquee-seerr-assets-011b731`: code (`previous-source.tgz`, `new-files.txt`), pre-migration DB
+  `bt-predeploy.sqlite3` (`VACUUM INTO`, 6.7 GB, quick_check ok), `backup_daily.sh.orig`, `rollback.sh` → restores
+  code, the pre-migration DB (writes after 09:40 CET lost) and `release-34a5f7d`. Prod sha256 of the 25 changed
+  files matched `34a5f7d` before the rsync. Image `release-011b731` import-checked.
+- Migration: all 11,106 assets moved to files in ~10 min (3.9 GB); 40 random files byte-identical to the snapshot.
+  Then services stopped ~80 s for `scripts/vacuum_db.py`: DB 7.34 → 2.99 GB, quick_check ok.
+- Prod-only `scripts/backup_daily.sh` (not in git) now also copies `data/assets/` into each daily, hardlinked
+  (`rsync --link-dest`) against the previous daily; `backup_offsite.sh` already mirrors the whole daily dir.
+- Pruned before deploying (`PRUNE-MANIFEST-20261217T083446Z.txt`): dailies 14–16 Dec, deploy backups
+  `scroll-8bbbd3e`, `cachecleanup-688295b`, `perf-gzip-01cad4d`, `trailerproc-8b57c7b`; untagged images
+  `release-8b57c7b`, `release-01cad4d`, `release-f079ff0`.
+- Checks: four app services healthy on `release-011b731`; `/api/health` 200 on wc/hub/thehub.tdgs.org and
+  `10.0.2.16:6646`; no tracebacks; api and worker can write `assets/`; hub.tdgs.org sign-in page renders, 73 assets 200.
+
 ## Deployment record — A Marquee stream that will not start falls back to plain H.264 (`34a5f7d`, 2026-12-14)
 
 - Deployed `48253c5..34a5f7d` (backend Jellyfin only; no schema change; `android/` excluded). `Caps.mpegts` puts
