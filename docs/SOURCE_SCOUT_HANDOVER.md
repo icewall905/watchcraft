@@ -49,6 +49,12 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — no frosted-glass blur (`343db45`, 2026-12-17)
+
+- Deployed `d161486..343db45` (frontend CSS only). All 22 `backdrop-filter` uses read `--blur`, now `none`;
+  `.glass`/`.panel` use the near-opaque `--surface-glass`, and the modal scrim and DJ booth are darker. On prod
+  no element has a backdrop filter. Backup `20261217-noblur-343db45` (`rollback.sh` → `release-d161486`).
+
 ## Deployment record — Front Page overview, health probe, 20 GB asset cap (`d161486`, 2026-12-17)
 
 - Deployed `4520e4c..d161486` (backend + Team page; no schema change). Five of six profiles had no Front Page
