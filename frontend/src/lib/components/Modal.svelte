@@ -45,9 +45,9 @@
 		display: grid;
 		place-items: center;
 		padding: clamp(0.75rem, 3vw, 3rem);
-		background: rgba(5, 4, 14, 0.62);
-		backdrop-filter: blur(6px);
-		-webkit-backdrop-filter: blur(6px);
+		background: rgba(5, 4, 14, 0.8);
+		backdrop-filter: var(--blur);
+		-webkit-backdrop-filter: var(--blur);
 		animation: fade 0.2s var(--ease);
 	}
 	.backdrop.drawer {

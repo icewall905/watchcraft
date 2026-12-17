@@ -204,7 +204,7 @@
  .nav{position:absolute;top:50%;transform:translateY(-50%);width:2.8rem;height:2.8rem;border-radius:50%;border:1px solid rgba(255,255,255,.2);background:rgba(10,10,20,.55);color:#fff;font-size:1.8rem;line-height:1;cursor:pointer;display:grid;place-items:center}
  .nav:hover{background:rgba(10,10,20,.8)}
  .nav.left{left:.7rem}.nav.right{right:.7rem}
- .zoom{position:absolute;bottom:.7rem;left:50%;transform:translateX(-50%);display:flex;gap:.2rem;padding:.25rem;border-radius:var(--r-pill);background:rgba(10,10,20,.6);backdrop-filter:blur(6px)}
+ .zoom{position:absolute;bottom:.7rem;left:50%;transform:translateX(-50%);display:flex;gap:.2rem;padding:.25rem;border-radius:var(--r-pill);background:rgba(10,10,20,.6);backdrop-filter: var(--blur)}
  .zoom button{min-width:2.2rem;height:2.2rem;border:0;border-radius:var(--r-pill);background:transparent;color:#fff;font:inherit;cursor:pointer}
  .zoom button:hover:not(:disabled){background:rgba(255,255,255,.12)}
  .zoom button:disabled{opacity:.4}

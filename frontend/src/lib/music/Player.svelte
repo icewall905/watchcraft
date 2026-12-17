@@ -496,7 +496,7 @@
 	.t { position: absolute; right: 0; top: 0.7rem; font-size: 0.72rem; color: var(--muted); font-variant-numeric: tabular-nums; }
 	.spinner { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0, 0, 0, 0.35); }
 	.vinyl { width: 3rem; height: 3rem; border-radius: 50%; background: radial-gradient(circle, var(--accent) 0 18%, #111 19% 60%, #333 61% 64%, #111 65%); animation: spin 1.2s linear infinite; }
-	.announce { position: absolute; left: 50%; bottom: 1.2rem; transform: translateX(-50%); max-width: 90%; padding: 0.7rem 1.2rem; border-radius: var(--r-pill); background: rgba(10, 8, 23, 0.82); color: #fff; font-weight: 700; font-size: clamp(0.9rem, 1.4vw, 1.5rem); display: flex; gap: 0.6rem; align-items: center; animation: rise 0.5s ease; backdrop-filter: blur(8px); }
+	.announce { position: absolute; left: 50%; bottom: 1.2rem; transform: translateX(-50%); max-width: 90%; padding: 0.7rem 1.2rem; border-radius: var(--r-pill); background: rgba(10, 8, 23, 0.82); color: #fff; font-weight: 700; font-size: clamp(0.9rem, 1.4vw, 1.5rem); display: flex; gap: 0.6rem; align-items: center; animation: rise 0.5s ease; backdrop-filter: var(--blur); }
 	.mic { font-size: 1.3em; }
 	.announce.top { bottom: auto; top: 1.2rem; }
 	.party .announce.top { top: 7.5rem; }
@@ -526,7 +526,7 @@
 	.party .now button { pointer-events: auto; color: #ffd6ec; font-size: clamp(1rem, 1.6vw, 1.5rem); }
 	.now h2 { margin: 0.2rem 0; font-size: clamp(1.5rem, 3.2vw, 3.2rem); line-height: 1.05; text-shadow: 0 2px 20px rgba(0, 0, 0, 0.6); }
 	.src { text-transform: uppercase; letter-spacing: 0.12em; font-size: 0.8rem; opacity: 0.8; }
-	.booth { grid-area: booth; display: grid; grid-template-rows: auto auto minmax(6rem, 1fr) auto minmax(0, 1.2fr); gap: 0.7rem; min-height: 0; padding: 1rem; border-radius: var(--r-lg); background: rgba(10, 8, 30, 0.6); border: 1px solid var(--line-strong); backdrop-filter: blur(10px); }
+	.booth { grid-area: booth; display: grid; grid-template-rows: auto auto minmax(6rem, 1fr) auto minmax(0, 1.2fr); gap: 0.7rem; min-height: 0; padding: 1rem; border-radius: var(--r-lg); background: rgba(10, 8, 30, 0.88); border: 1px solid var(--line-strong); backdrop-filter: var(--blur); }
 	.booth header { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
 	.booth h3 { margin: 0; font-size: 1.2rem; }
 	.voice { font-size: 0.85rem; display: flex; gap: 0.3rem; align-items: center; color: var(--muted); }

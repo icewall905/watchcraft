@@ -166,7 +166,7 @@
 		background: rgba(10, 8, 25, 0.72);
 		border-color: color-mix(in srgb, var(--cat) 70%, transparent);
 		color: #fff;
-		backdrop-filter: blur(6px);
+		backdrop-filter: var(--blur);
 	}
 	.offline {
 		position: absolute;
@@ -179,7 +179,7 @@
 		color: #b9f5d8;
 		background: rgba(10, 30, 22, 0.8);
 		border: 1px solid rgba(61, 220, 151, 0.5);
-		backdrop-filter: blur(6px);
+		backdrop-filter: var(--blur);
 	}
 	.dur {
 		position: absolute;

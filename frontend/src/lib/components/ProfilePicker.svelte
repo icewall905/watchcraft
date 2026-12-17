@@ -95,8 +95,8 @@
 		place-items: center;
 		padding: 2rem var(--gutter);
 		background: rgba(8, 6, 20, 0.86);
-		backdrop-filter: blur(14px);
-		-webkit-backdrop-filter: blur(14px);
+		backdrop-filter: var(--blur);
+		-webkit-backdrop-filter: var(--blur);
 		animation: rise 0.3s var(--ease);
 		overflow: auto;
 	}

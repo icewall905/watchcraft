@@ -143,7 +143,7 @@
 	.head h2 { margin: 0; font: 520 clamp(1.5rem, 3vw, 2.1rem) / 1.15 var(--font-display); letter-spacing: -.015em; }
 	.head p { margin: 0; color: var(--faint); font-size: var(--fs-sm); }
 	.shelves { display: grid; gap: clamp(1rem, 2.2vw, 1.6rem); }
-	.jump { position: sticky; top: 0; z-index: 5; display: flex; gap: .4rem; overflow-x: auto; margin: 0 calc(-1 * var(--gutter, 0px)) 1rem; padding: .6rem var(--gutter, 0px); background: color-mix(in srgb, var(--bg, var(--paper)) 88%, transparent); backdrop-filter: blur(8px); scrollbar-width: none; }
+	.jump { position: sticky; top: 0; z-index: 5; display: flex; gap: .4rem; overflow-x: auto; margin: 0 calc(-1 * var(--gutter, 0px)) 1rem; padding: .6rem var(--gutter, 0px); background: color-mix(in srgb, var(--bg, var(--paper)) 88%, transparent); backdrop-filter: var(--blur); scrollbar-width: none; }
 	.jump a { --tone: var(--accent); flex: none; display: inline-flex; align-items: center; gap: .4rem; padding: .35rem .75rem; border: 1px solid var(--rule); border-radius: 999px; background: var(--surface); color: var(--ink); font-size: .82rem; font-weight: 600; text-decoration: none; }
 	.jump a :global(svg) { color: var(--tone); }
 	.jump a span { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }

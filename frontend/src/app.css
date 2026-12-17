@@ -49,7 +49,10 @@
 	--ease-spring: cubic-bezier(0.34, 1.4, 0.64, 1);
 	--focus-scale: 1.06;
 	--shadow-lg: 0 24px 60px -12px rgba(0, 0, 0, 0.7);
-	--blur: blur(22px) saturate(140%);
+	/* Frosted glass (backdrop-filter) repaints everything behind a panel on every scroll and focus move;
+	   on the Chromecast and a projector PC it was the main source of jank. Panels are near-opaque instead. */
+	--blur: none;
+	--surface-glass: rgba(27, 23, 64, 0.94);
 }
 
 /* 10-foot first: root size grows with viewport width (≈18.5px at 1920, 15px on phones). */
@@ -187,13 +190,13 @@ html[data-modality='pointer'] .focusable:focus-visible {
 
 /* ---------- surfaces ---------- */
 .glass {
-	background: var(--surface);
+	background: var(--surface-glass);
 	border: 1px solid var(--line);
 	backdrop-filter: var(--blur);
 	-webkit-backdrop-filter: var(--blur);
 }
 .panel {
-	background: var(--surface);
+	background: var(--surface-glass);
 	border: 1px solid var(--line);
 	border-radius: var(--r-lg);
 	padding: clamp(1rem, 1.4vw, 1.75rem);

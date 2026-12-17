@@ -59,7 +59,7 @@
 		border-radius: var(--r-md);
 		background: rgba(12, 10, 28, 0.82);
 		border: 1px solid var(--line);
-		backdrop-filter: blur(8px);
+		backdrop-filter: var(--blur);
 		max-width: min(36rem, 85vw);
 	}
 	.g {
