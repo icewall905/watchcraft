@@ -20,7 +20,7 @@ from .models import Account, AccountInvite, AccountSession, DeviceCode, Profile,
 router = APIRouter()
 
 # /api paths reachable without a signed-in account (everything non-/api is the SPA shell).
-OPEN = {"/api/health", "/api/auth/status", "/api/auth/login", "/api/auth/bootstrap", "/api/auth/register",
+OPEN = {"/api/health", "/api/health/frontpage", "/api/auth/status", "/api/auth/login", "/api/auth/bootstrap", "/api/auth/register",
         "/api/auth/device/start", "/api/auth/device/poll"}
 # /api/ext/v1/ is the browser extension (own key, bt/hub/extension.py); /api/public/ serves capability
 # links (the token in the path is the credential); /api/auth/invite/ reads a registration link.

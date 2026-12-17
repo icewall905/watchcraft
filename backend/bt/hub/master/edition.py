@@ -371,7 +371,7 @@ def write(s: Session, pid: int, ed: Edition, busy=lambda: False) -> dict:
         try:
             generated_intro = ai._cited(top, 'Write the opening overview of these sources and why they matter. No greeting or uncited opening/closing. '
                                             'Every sentence must end with source citations before its final punctuation, '
-                                            'for example: A source reports a new release [1].', INTRO_WORDS)
+                                            'for example: A source reports a new release [1].', INTRO_WORDS, trim_framing=True)
             intro_refs = [i.id for i in top]
         except Exception as e:  # noqa: BLE001 — the page has a plain greeting instead
             log.info('edition intro failed: %s', e)
@@ -394,7 +394,7 @@ def write(s: Session, pid: int, ed: Edition, busy=lambda: False) -> dict:
                                   .order_by(ItemVerdict.final.desc()).limit(6)).all())
             try:
                 summary = ai._cited(members, 'Summarise what these reports say about one event, noting where '
-                                                   'they agree or differ.', 70)
+                                                   'they agree or differ.', 70, trim_framing=True)
                 refs = [i.id for i in members]
                 generated_summaries[entry['item_id']] = (entry['story_id'], summary, refs)
                 written += 1

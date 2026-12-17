@@ -182,7 +182,7 @@ def test_story_sources_count_only_what_this_profile_can_see():
 
 def test_morning_prose_is_cited_and_optional(monkeypatch):
     calls = []
-    def cited(items, instruction, words):
+    def cited(items, instruction, words, **_):
         calls.append(len(items))
         return 'A calm day [1].'
     monkeypatch.setattr(ai, '_cited', cited)
@@ -267,7 +267,7 @@ def test_the_nightly_time_setting_is_validated():
 
 def test_prose_and_source_counts_are_really_saved(monkeypatch):
     monkeypatch.setattr(ai, 'enabled', lambda: True)
-    monkeypatch.setattr(ai, '_cited', lambda items, instruction, words: 'Said [1].')
+    monkeypatch.setattr(ai, '_cited', lambda items, instruction, words, **_: 'Said [1].')
     with session() as s:
         st = story(s)
         lead = featured(s, final=90, story=st, publisher='A')
@@ -287,7 +287,7 @@ def test_prose_and_source_counts_are_really_saved(monkeypatch):
 
 def test_patching_drops_a_summary_when_one_of_its_sources_is_no_longer_visible(monkeypatch):
     monkeypatch.setattr(ai, 'enabled', lambda: True)
-    monkeypatch.setattr(ai, '_cited', lambda items, instruction, words: 'Grounded summary [1].')
+    monkeypatch.setattr(ai, '_cited', lambda items, instruction, words, **_: 'Grounded summary [1].')
     with session() as s:
         st = story(s)
         lead = featured(s, final=90, story=st, publisher='A')
@@ -314,7 +314,7 @@ def test_slow_prose_write_preserves_a_concurrently_expanded_delivered_edition(mo
         original = edition.patch(s, 1)
         generated = False
 
-        def cited(items, instruction, words):
+        def cited(items, instruction, words, **_):
             nonlocal generated
             if not generated:
                 generated = True

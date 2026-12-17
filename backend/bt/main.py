@@ -116,6 +116,12 @@ app.include_router(jellyfin_api.router, prefix="/api")
 def health():
     return {"ok": True}
 
+
+@app.get("/api/health/frontpage")
+def health_frontpage():
+    from .hub import health_probe
+    return health_probe.frontpage()
+
 class AppAssets(StaticFiles):
     """SvelteKit puts a content hash in every name under `_app/immutable`, so one download lasts until the
     hash changes; without this the browser revalidates ~60 files at every launch. `version.json` has to

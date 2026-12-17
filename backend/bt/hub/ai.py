@@ -282,7 +282,9 @@ def _citation_sentences(text: str) -> list[str]:
             for chunk in chunks if chunk.strip()]
 
 
-def _cited(items: list[ContentItem], instruction: str, words: int) -> str:
+def _cited(items: list[ContentItem], instruction: str, words: int, *, trim_framing: bool = False) -> str:
+    """trim_framing drops an uncited opening or closing sentence of a paragraph ("This roundup covers...")
+    instead of rejecting the text; an uncited sentence between cited ones still rejects it."""
     rows = [{'title': i.title, 'type': i.type, 'publisher': i.publisher, 'url': i.url, 'summary': i.summary,
              'body': i.body, 'provider': i.provider, 'coverage': i.meta.get('coverage', ''),
              'linked_article': i.meta.get('article_url', '')} for i in items]
@@ -302,11 +304,22 @@ def _cited(items: list[ContentItem], instruction: str, words: int) -> str:
     # that cites one sentence but leaves other factual sentences unsupported.
     # Sentence endings are deliberately conservative: abbreviations and URLs
     # are not treated as separate sentences, while prose without a citation is.
+    cited = lambda sentence: bool(re.search(r'\[\d+\]\s*[.!?]*$', sentence))  # noqa: E731
+    kept = []
     for paragraph in re.split(r'\n\s*\n', text):
-        for sentence in _citation_sentences(paragraph):
-            if sentence and not re.search(r'\[\d+\]\s*[.!?]*$', sentence):
-                raise ValueError('summary contains an uncited sentence')
-    return text
+        sentences = [x for x in _citation_sentences(paragraph) if x]
+        if trim_framing:
+            while sentences and not cited(sentences[0]):
+                sentences.pop(0)
+            while sentences and not cited(sentences[-1]):
+                sentences.pop()
+        if any(not cited(x) for x in sentences):
+            raise ValueError('summary contains an uncited sentence')
+        if sentences:
+            kept.append(' '.join(sentences) if trim_framing else paragraph.strip())
+    if not kept:
+        raise ValueError('summary has no cited sentence')
+    return '\n\n'.join(kept) if trim_framing else text
 
 
 def fallback_digest(items: list[ContentItem]) -> str:
