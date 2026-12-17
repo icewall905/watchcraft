@@ -112,4 +112,40 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
-        run: gh release create "$TAG" dist/*.apk dist/SHA256SUMS --verify-tag --title "The Hub ${TAG#android-v}" --generate-notes
+        # GitHub answers some release calls with HTTP 500 (android-v0.2.8: both `gh release create` and the
+        # generate-notes API, every attempt). So: retry each call, fall back to plain notes, create a draft by
+        # API, upload, then publish. A rerun picks up the draft or release an earlier attempt left behind.
+        run: |
+          set -euo pipefail
+          retry() {
+            local n
+            for n in 1 2 3 4 5; do
+              "$@" && return 0
+              echo "::warning::attempt $n failed: $*"
+              sleep $((n * 10))
+            done
+            return 1
+          }
+          title="The Hub ${TAG#android-v}"
+          prev=$(gh api "repos/$GH_REPO/releases?per_page=20" \
+            --jq "[.[] | select(.draft | not) | select(.tag_name | startswith(\"android-v\")) | select(.tag_name != \"$TAG\")][0].tag_name // empty" || true)
+          notes=""
+          if [ -n "$prev" ]; then
+            notes=$(gh api -X POST "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" -f previous_tag_name="$prev" --jq .body 2>/dev/null || true)
+          fi
+          if [ -z "$notes" ]; then
+            echo "::warning::release notes could not be generated; using a compare link"
+            notes="Android app ${TAG#android-v}."
+            [ -n "$prev" ] && notes+=$'\n\n'"Full changelog: https://github.com/$GH_REPO/compare/$prev...$TAG"
+          fi
+          id=$(gh api "repos/$GH_REPO/releases?per_page=30" --jq ".[] | select(.tag_name == \"$TAG\") | .id" | head -n1 || true)
+          if [ -z "$id" ]; then
+            create() {
+              id=$(gh api -X POST "repos/$GH_REPO/releases" -f tag_name="$TAG" -f name="$title" -f body="$notes" -F draft=true --jq .id)
+            }
+            retry create
+          fi
+          echo "release id $id"
+          retry gh release upload "$TAG" dist/*.apk dist/SHA256SUMS --clobber
+          retry gh api -X PATCH "repos/$GH_REPO/releases/$id" -F draft=false -f make_latest=true --silent
+          gh release view "$TAG" --json isDraft,assets --jq '"draft=\(.isDraft) assets=\([.assets[].name] | join(","))"'
