@@ -49,6 +49,17 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Regenerate stops waiting for the model after 30 minutes (`4520e4c`, 2026-12-17)
+
+- Deployed `011b731..4520e4c` (backend `hub/master/schedule.py` + its test; no schema change). Profile 2's Front Page
+  showed "Regenerate (polishing…)" since a 07:59 request: the manual rebuild waits until the model has judged every
+  pending item, and seven image memes came back `uncertain` on every pass (the model sees only their text), so the
+  editor deferred them and the rebuild never finished. After `MANUAL_WAIT` (30 min) it now goes ahead on the rules
+  verdicts. The rebuild completed at 10:14:40 on the next pass; `/today` shows "↻ Regenerate" and a full edition.
+- Backup `20261217-manual-wait-4520e4c` (code only, `rollback.sh` → `release-011b731`, which needs no DB restore).
+  Image import-checked; four app services healthy; no tracebacks; captured media served from `assets/` with Range
+  (item 34310 image 9872 B, video 3,572,702 B).
+
 ## Deployment record — Marquee search, Jellyseerr, captured media as files (`011b731`, 2026-12-17)
 
 - Deployed `34a5f7d..011b731` (37 non-`android/` paths; no app release, `android/` unchanged since `android-v0.2.7`).
