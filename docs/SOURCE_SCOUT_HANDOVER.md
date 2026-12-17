@@ -49,6 +49,16 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — The Marquee hands films to mpv (`3640e67`, 2026-12-17)
+
+- Deployed `343db45..3640e67` (backend + frontend; no schema change). `POST /api/jellyfin/items/{id}/play` with
+  `external: true` returns expiring (12 h) cookie-free links under `/api/jellyfin/xmedia/` (open path in `auth.py`);
+  a device opened with `?player=mpv` hands films to `scripts/projector/wc-mpv-bridge` on 127.0.0.1:47810, which
+  runs mpv with NVDEC. Installed on the projector box (mcpve, user `console`): mpv, the bridge, its input.conf,
+  bt-mode opening `?player=mpv`, Chromium policy `LocalNetworkAccessAllowedForUrls`. Checked live: xmedia refuses a
+  bad link (403), Chromium on the box reaches the bridge from hub.tdgs.org without a prompt. Backup
+  `20261217-mpv-3640e67` (`rollback.sh` → `release-343db45`).
+
 ## Deployment record — no frosted-glass blur (`343db45`, 2026-12-17)
 
 - Deployed `d161486..343db45` (frontend CSS only). All 22 `backdrop-filter` uses read `--blur`, now `none`;
