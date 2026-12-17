@@ -49,6 +49,16 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Marquee films start without the caption probe (`ad9e693`, 2026-12-17)
+
+- Deployed `3640e67..ad9e693` (one frontend file; the Android and workflow commits in between do not reach prod).
+  Shaka's closed-caption detection fetched segments 0, middle and last before playback and Jellyfin restarted ffmpeg
+  for each; `disableClosedCaptionsDetection` turns it off. Image `release-ad9e693`, services healthy, public
+  `/api/health` 200. Backup `20261217-hlsprobe-ad9e693` (`rollback.sh` → `release-3640e67`).
+- Host change outside this repo: `CUDA_CACHE_PATH=/cache/nv` in the Jellyfin compose file. The container's `HOME` is
+  not writable, so every HDR transcode recompiled its CUDA kernels: 72 frames took 6.7–9.5 s, now 0.6–0.9 s once
+  cached. Old file kept as `docker-compose.yml.bak-20261217-cudacache`.
+
 ## Deployment record — The Marquee hands films to mpv (`3640e67`, 2026-12-17)
 
 - Deployed `343db45..3640e67` (backend + frontend; no schema change). `POST /api/jellyfin/items/{id}/play` with
