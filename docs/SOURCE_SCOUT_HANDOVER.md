@@ -49,6 +49,20 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Front Page overview, health probe, 20 GB asset cap (`d161486`, 2026-12-17)
+
+- Deployed `4520e4c..d161486` (backend + Team page; no schema change). Five of six profiles had no Front Page
+  overview: the model often opens or closes with an uncited framing sentence and `ai._cited` rejected the whole
+  text. Edition prose now trims an uncited opening/closing sentence (`trim_framing`); research reports and
+  briefings stay strict. Profile 2's overview was written on the first pass after the deploy.
+- New open probe `GET /api/health/frontpage` (booleans, counts, profile ids): overview missing 3 h after the
+  build, Regenerate pending > 60 min, or due capture jobs with nothing finished for 45 min. Syndex check
+  `service:10.0.10.73:wc-api#frontpage` (every 10 min, 3 fails to alert).
+- Asset limit ceiling raised to 200 GB; prod `local_library.asset_max_mb` set 8192 → 20480. Requeued the 11,568
+  image-only and 1,933 video capture jobs that had failed on the old limit (rows saved as
+  `watchcraft-backups/requeue-20261217b-image-only-capturejobs.csv` and `requeue-20261217c-video-capturejobs.csv`).
+- Backup `20261217-overview-probe-d161486` (code only, `rollback.sh` → `release-4520e4c`).
+
 ## Deployment record — Regenerate stops waiting for the model after 30 minutes (`4520e4c`, 2026-12-17)
 
 - Deployed `011b731..4520e4c` (backend `hub/master/schedule.py` + its test; no schema change). Profile 2's Front Page
