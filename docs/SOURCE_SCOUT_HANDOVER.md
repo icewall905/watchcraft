@@ -1,5 +1,23 @@
 # Source Scout handover — 2026-10-30
 
+## Captured media as files (assets directory)
+
+- Pictures, clips and PDFs are files under `<data>/assets/<id%256 as 2 hex>/<item_id>-<kind>` (override `BT_ASSETS_DIR`);
+  `capturedasset` rows keep mime/size/source_url/`path` only. `asset_max_mb` still caps the sum of `size`.
+  Setting `local_library.asset_evict_oldest` (Team page: "Delete oldest media when full") evicts the oldest
+  assets instead of failing a save.
+- Deploy: the new `path` column is added automatically at start. ~30 s after start a background task moves legacy
+  BLOB rows to files (50 rows / 64 MB per transaction, resumable; log line "asset migration done" at the end).
+  The DB file does not shrink by itself.
+- Reclaim DB space once migration is done: stop the app, `python scripts/vacuum_db.py <data>/bt.sqlite3`
+  (needs free space ~ DB size; refuses while legacy rows remain), start the app.
+- Backups must include `<data>/assets/`. The in-app `scripts/deploy.py backup` tar already covers the whole data dir.
+  Host-side daily backups that copy only `bt.sqlite3` or use `VACUUM INTO` must add the assets directory
+  (e.g. `rsync -a --link-dest=<previous>/assets <data>/assets/ <backup>/assets/` for hardlinked dailies).
+  A DB restored without its assets directory keeps the rows but serves 404 for migrated media.
+- Rollback to older code after migration: old code reads `data` (now empty) and would show no media. Restore the
+  pre-migration DB backup, or re-run with the old DB; do not roll back code alone once rows are migrated.
+
 ## Accounts migration (one-way)
 
 - Back up first (the standard deploy backup). The migration adds tables and a nullable column only.

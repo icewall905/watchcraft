@@ -19,6 +19,7 @@ from ..config import DATA_DIR
 from ..db import get_settings, save_setting, session
 from ..models import AgentEvent, Download, Profile, Setting
 from . import activity, ai, engine, kidsafe, memes, polling, repair, scout, slots, watchers
+from . import assets
 from .models import (Alert, Briefing, BriefingIssue, CaptureJob, CapturedAsset, CapturedPage, Collection, CollectionItem, ContentItem, Curator, CuratorDiscovery,
                      CuratorRun, CuratorSource, Edition, HubLesson, HubPreferenceCore, ItemState, ItemVerdict, MasterQueue, MemeExample, MemeFormat, MemeTrend, MemeTrendState, PageRevision, SavedSearch, ScoutPlan, ScoutRun, ScoutReportConfig, ScoutReportIssue, SitemapEntry, Source, SourceCheck, Topic, TopicItem, WatcherRevision)
 from .models import StoryItem, MoodBoard, MoodPin, KidSafeVerdict
@@ -422,7 +423,7 @@ def capture_status(pid: int = Depends(profile_id)):
     with session() as s:
         rows = s.exec(select(CaptureJob.status, func.count()).where(CaptureJob.profile_id == pid)
                       .group_by(CaptureJob.status)).all()
-        used = s.exec(select(func.coalesce(func.sum(CapturedAsset.size), 0))).one()
+        used = assets.total_size(s)
         from .capture import asset_cap
         config = get_settings(s)['local_library']
         return {'counts': dict(rows), 'asset_bytes': used, 'asset_limit': asset_cap(s), **config}
@@ -433,6 +434,7 @@ class CaptureSettingsIn(BaseModel):
     asset_max_mb: int = Input(ge=50, le=10000)
     # Saving replaces the whole setting, so every field has to be here or it is lost.
     rescue: bool = True
+    asset_evict_oldest: bool = False
 
 
 @router.put('/capture/settings', dependencies=[Depends(require_admin)])
@@ -507,7 +509,7 @@ def item_image(iid: int, pid: int = Depends(profile_id)):
             asset = s.get(CapturedAsset, (iid, 'image')) if kidsafe.image_ok(s, iid, pid) else None
             if not asset:
                 raise HTTPException(404, 'No picture for this item.')
-            return Response(asset.data, media_type=asset.mime, headers={'Cache-Control': 'private, no-store',
+            return Response(assets.read(asset), media_type=asset.mime, headers={'Cache-Control': 'private, no-store',
                                                                          'X-Content-Type-Options': 'nosniff'})
         url = item.image
     try:
@@ -561,7 +563,9 @@ def item_asset(iid: int, kind: str, request: Request, w: int | None = None, pid:
         asset = s.get(CapturedAsset, (iid, kind))
         if not asset:
             raise HTTPException(404, 'Asset not found')
-        data, mime = asset.data, asset.mime
+        data, mime = assets.read(asset), asset.mime
+        if not data:
+            raise HTTPException(404, 'Asset not found')
     headers = {'X-Content-Type-Options': 'nosniff', 'Content-Security-Policy': 'sandbox',
                'Cache-Control': 'private, no-store', 'Accept-Ranges': 'bytes'}
     status = 200
@@ -2884,7 +2888,7 @@ def meme_explain(iid: int, body: ExplainIn, pid: int = Depends(profile_id)):
                 result = ai.explain_meme({'title': it.title, 'summary': it.summary, 'platform': meta.get('platform', ''),
                                           'community': meta.get('community', ''), 'tags': meta.get('tags', []),
                                           'first_seen': it.first_seen}, titles,
-                                         asset.data if asset else None, asset.mime if asset else '')
+                                         assets.read(asset) if asset else None, asset.mime if asset else '')
     except slots.Busy:
         raise HTTPException(409, 'An explanation for this meme is already running.')
     except Exception as e:  # noqa: BLE001 — AI failures never break browsing

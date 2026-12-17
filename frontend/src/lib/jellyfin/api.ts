@@ -9,7 +9,8 @@ export type Item = {
 	series_id: string | null; series_name: string | null; season_id: string | null; season: number | null; episode: number | null;
 	premiere: string | null; is_folder: boolean; child_count: number | null; unplayed: number | null; played: boolean; favorite: boolean;
 	position_s: number; progress: number; image: string | null; thumb: string | null; backdrop: string | null; playable: boolean;
-	people?: { name: string; role: string; type: string; image: string | null }[];
+	people?: { id?: string; name: string; role: string; type: string; image: string | null }[];
+	tmdb_id?: number | null;
 	audio?: Track[]; subtitles?: Track[];
 	rating_from_series?: boolean; studios?: string[]; countries?: string[];
 	tagline?: string; original_title?: string | null; critic_rating?: number | null;
@@ -72,8 +73,70 @@ export const jellyfin = {
 	play: (id: string, body: PlayIn) => send<Play>('POST', `/items/${id}/play`, body, false),
 	progress: (session: string, position_s: number, paused: boolean, event: 'progress' | 'stopped' = 'progress', keepalive = false) =>
 		request<{ ok: boolean }>(J + '/progress', { method: 'POST', body: { session, position_s, paused, event }, toast: false, keepalive, headers: hdrs() }),
-	playing: (session: string) => get<Playing>(`/playing?${qs({ session })}`, false)
+	playing: (session: string) => get<Playing>(`/playing?${qs({ session })}`, false),
+	similar: (id: string) => get<{ items: Item[] }>(`/items/${id}/similar`, false),
+	person: (id: string) => get<JfPerson>(`/people/${id}`)
 };
+
+export type JfPerson = { id: string; name: string; overview: string; birth: string | null; death: string | null; birthplace: string | null; tmdb_id: number | null; image: string | null; items: Item[] };
+
+// ---------------------------------------------------------------- Jellyseerr (backend/bt/jellyfin/seerr.py)
+
+export type WantStatus = 'available' | 'partial' | 'requested' | 'processing' | 'none';
+export type Title = {
+	tmdb_id: number; media_type: 'movie' | 'tv'; title: string; year: number | null; date: string | null; overview: string;
+	rating: number | null; poster: string | null; backdrop: string | null; status: WantStatus; jellyfin_id: string | null;
+};
+export type TitleDetail = Title & {
+	tagline: string; genres: string[]; runtime_min: number | null; official_rating: string | null; studios: string[]; status_text: string;
+	cast: { id: number; name: string; role: string; image: string | null }[]; crew: { role: string; names: string }[];
+	seasons: { number: number; name: string; episodes: number; date: string | null; status: WantStatus }[];
+	trailer_key: string | null; original_title: string | null; imdb_id: string | null;
+};
+export type PersonCard = { id: number; name: string; image: string | null; department: string; known_for: string[] };
+export type SeerrPerson = {
+	id: number; name: string; biography: string; birth: string | null; death: string | null; birthplace: string | null;
+	department: string; image: string | null; cast: Title[]; crew: Title[];
+};
+export type DiscoverRow = { id: string; title: string; items: Title[]; page: number; pages: number };
+
+const S = '/jellyfin/seerr';
+export const seerr = {
+	status: () => request<{ configured: boolean; allowed: boolean }>(S + '/status', { toast: false }),
+	config: () => request<{ url: string; has_key: boolean }>(S + '/config'),
+	saveConfig: (url: string, api_key: string) => request<{ url: string; has_key: boolean; version?: string }>(S + '/config', { method: 'PUT', body: { url, api_key }, toast: false }),
+	rows: () => request<{ id: string; title: string }[]>(S + '/discover', { toast: false }),
+	row: (id: string, page = 1) => request<DiscoverRow>(`${S}/discover/${id}?${qs({ page })}`, { toast: false }),
+	search: (q: string) => request<{ titles: Title[]; people: PersonCard[] }>(`${S}/search?${qs({ q })}`, { toast: false }),
+	title: (type: string, id: number | string) => request<TitleDetail>(`${S}/title/${type}/${id}`),
+	similar: (type: string, id: number | string) => request<{ items: Title[] }>(`${S}/title/${type}/${id}/similar`, { toast: false }),
+	person: (id: number | string) => request<SeerrPerson>(`${S}/person/${id}`),
+	personByName: (name: string) => request<{ id: number }>(`${S}/person-by-name?${qs({ name })}`, { toast: false }),
+	want: (media_type: 'movie' | 'tv', tmdb_id: number, seasons?: number[]) =>
+		request<{ ok: boolean; status: WantStatus }>(S + '/request', { method: 'POST', body: { media_type, tmdb_id, seasons } })
+};
+
+export const titleHref = (t: Title) => (t.jellyfin_id ? `/jellyfin/item/${t.jellyfin_id}` : `/jellyfin/title/${t.media_type}/${t.tmdb_id}`);
+export const WANT_LABEL: Record<WantStatus, string> = {
+	available: 'In your library', partial: 'Partly in your library', requested: 'Wanted', processing: 'Downloading', none: ''
+};
+
+/**
+ * Remembers recent Marquee responses for a few minutes, so going back to a page shows it at once
+ * (then refreshes it quietly) instead of flashing "Loading…".
+ */
+const memo = new Map<string, { at: number; value: unknown }>();
+export function peek<T>(key: string): T | undefined {
+	const hit = memo.get(key);
+	return hit && Date.now() - hit.at < 10 * 60_000 ? (hit.value as T) : undefined;
+}
+export async function remember<T>(key: string, load: () => Promise<T>): Promise<T> {
+	const value = await load();
+	if (memo.size > 200) memo.delete(memo.keys().next().value!);
+	memo.set(key, { at: Date.now(), value });
+	return value;
+}
+export const forget = (prefix: string) => { for (const k of [...memo.keys()]) if (k.startsWith(prefix)) memo.delete(k); };
 
 export const img = (url: string | null, w: number) => (url ? `${url}?w=${w}` : null);
 

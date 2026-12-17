@@ -12,6 +12,7 @@ from sqlmodel import select
 from ..access import profile_id, require_hub, hub_allowed
 from ..db import session
 from .api import can_see
+from . import assets
 from .models import ArticleShare, CapturedAsset, ContentItem
 
 def _private_headers(response: Response):
@@ -117,4 +118,4 @@ def image(token: str):
         asset = s.get(CapturedAsset, (item.id, 'image'))
         if not asset or asset.mime not in {'image/png', 'image/jpeg', 'image/webp', 'image/gif'}:
             raise HTTPException(404, 'Image unavailable', headers=HEADERS)
-        return Response(asset.data, media_type=asset.mime, headers=HEADERS)
+        return Response(assets.read(asset), media_type=asset.mime, headers=HEADERS)

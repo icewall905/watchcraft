@@ -4,7 +4,7 @@
 	import { session } from '$lib/stores/session.svelte';
 	import { toast } from '$lib/stores/toast.svelte';
 	import LinkForm from '$lib/jellyfin/LinkForm.svelte';
-	import { jellyfin, type Encoding, type Status } from '$lib/jellyfin/api';
+	import { jellyfin, seerr, type Encoding, type Status } from '$lib/jellyfin/api';
 	import Section from './Section.svelte';
 
 	let status = $state<Status | null>(null);
@@ -14,6 +14,11 @@
 	let error = $state('');
 	let enc = $state<Encoding | null>(null);
 	const admin = $derived(session.isAdmin);
+	let seerrUrl = $state('');
+	let seerrKey = $state('');
+	let seerrHasKey = $state(false);
+	let seerrSaving = $state(false);
+	let seerrError = $state('');
 
 	async function refresh() {
 		status = await jellyfin.status();
@@ -22,6 +27,26 @@
 			url = c.url;
 			allowChildren = c.allow_children;
 			if (status.configured) enc = await jellyfin.encoding().catch(() => null);
+			const sc = await seerr.config().catch(() => null);
+			if (sc) { seerrUrl = sc.url; seerrHasKey = sc.has_key; }
+		}
+	}
+
+	async function saveSeerr(e: Event) {
+		e.preventDefault();
+		if (seerrSaving) return;
+		seerrSaving = true;
+		seerrError = '';
+		try {
+			const r = await seerr.saveConfig(seerrUrl, seerrKey);
+			seerrUrl = r.url;
+			seerrHasKey = r.has_key;
+			seerrKey = '';
+			toast.success(r.url ? `Connected to Jellyseerr${r.version ? ` ${r.version}` : ''}.` : 'Jellyseerr removed.');
+		} catch (err) {
+			seerrError = (err as Error).message;
+		} finally {
+			seerrSaving = false;
 		}
 	}
 
@@ -61,6 +86,20 @@
 			</label>
 			{#if error}<p class="err" role="alert">{error}</p>{/if}
 			<button class="btn primary" type="submit" disabled={saving} use:focusable={{ group: 'jf-cfg-save' }}>{saving ? 'Testing…' : 'Test and save'}</button>
+		</form>
+	</Section>
+
+	<Section title="Jellyseerr (discover and wanted)" intro="Optional. With Jellyseerr, The Marquee also finds movies and shows you do not have yet, shows cast pages and trending, in theaters and new releases, and Add to wanted sends a request to Jellyseerr. Grown-up profiles only. The API key is under Jellyseerr → Settings → General and stays on this server.">
+		<form class="cfg" onsubmit={saveSeerr}>
+			<label>Address
+				<input placeholder="http://192.168.1.20:5055" bind:value={seerrUrl} use:focusable={{ group: 'seerr-cfg' }} />
+			</label>
+			<label>API key
+				<input type="password" autocomplete="off" placeholder={seerrHasKey ? 'Saved. Leave empty to keep it.' : 'Jellyseerr API key'}
+					bind:value={seerrKey} use:focusable={{ group: 'seerr-cfg-key' }} />
+			</label>
+			{#if seerrError}<p class="err" role="alert">{seerrError}</p>{/if}
+			<button class="btn primary" type="submit" disabled={seerrSaving} use:focusable={{ group: 'seerr-cfg-save' }}>{seerrSaving ? 'Testing…' : seerrUrl ? 'Test and save' : 'Save'}</button>
 		</form>
 	</Section>
 

@@ -80,4 +80,92 @@ test('opening The Marquee with a remote focuses the library, not the search box,
 	// Moving up onto the search box keeps the system keyboard down (OK opens the app's own keyboard).
 	await moveUntil(page, 'ArrowUp', /Search movies and shows/);
 	await expect(page.getByRole('searchbox', { name: 'Search Jellyfin' })).toHaveAttribute('inputmode', 'none');
+
+	// OK on the search box opens the app's keyboard; its OK runs the search (it used to do nothing).
+	let asked = '';
+	await page.route('**/api/jellyfin/search?**', (r) => { asked = new URL(r.request().url()).searchParams.get('q') ?? ''; return r.fulfill({ json: { items: [item(movieId, 'Quiet Film', 'Movie')] } }); });
+	await page.keyboard.press('Enter');
+	const osk = page.getByRole('dialog', { name: 'Search Jellyfin' });
+	await expect(osk).toBeVisible();
+	for (const k of ['q', 'u']) await osk.getByRole('button', { name: k, exact: true }).click();
+	await osk.getByRole('button', { name: 'OK', exact: true }).click();
+	await expect(page).toHaveURL(/[?&]q=qu/);
+	await expect(page.getByRole('heading', { name: 'In your library' })).toBeVisible();
+	expect(asked).toBe('qu');
+});
+
+const linked = { configured: true, allowed: true, linked: true, user_name: 'me', is_admin: false, server_name: 'Den', version: '10.10' };
+const title = (id: number, name: string, status = 'none', media_type = 'movie') => ({
+	tmdb_id: id, media_type, title: name, year: 2026, date: '2026-10-01', overview: 'Out there.', rating: 7.1,
+	poster: null, backdrop: null, status, jellyfin_id: status === 'available' ? movieId : null
+});
+
+test('search also finds titles outside the library and people, and Add to wanted requests them', async ({ page }) => {
+	await page.route('**/api/jellyfin/status', (r) => r.fulfill({ json: linked }));
+	await page.route('**/api/jellyfin/home', (r) => r.fulfill({ json: { resume: [], next_up: [], latest: [], views: [] } }));
+	await page.route('**/api/jellyfin/seerr/status', (r) => r.fulfill({ json: { configured: true, allowed: true } }));
+	await page.route('**/api/jellyfin/seerr/discover', (r) => r.fulfill({ json: [{ id: 'trending', title: 'Trending this week' }] }));
+	await page.route('**/api/jellyfin/seerr/discover/trending?**', (r) => r.fulfill({ json: { id: 'trending', title: 'Trending this week', items: [title(5, 'Hot Thing')], page: 1, pages: 1 } }));
+	await page.route('**/api/jellyfin/search?**', (r) => r.fulfill({ json: { items: [] } }));
+	await page.route('**/api/jellyfin/seerr/search?**', (r) => r.fulfill({ json: {
+		titles: [title(1, 'Far Film'), title(2, 'Owned Film', 'available')],
+		people: [{ id: 9, name: 'Ann Actor', image: null, department: 'Acting', known_for: ['Far Film'] }]
+	} }));
+	let wanted: unknown = null;
+	await page.route('**/api/jellyfin/seerr/title/movie/1', (r) => r.fulfill({ json: {
+		...title(1, 'Far Film'), tagline: '', genres: ['Drama'], runtime_min: 101, official_rating: 'PG', studios: [], status_text: 'Released',
+		cast: [{ id: 9, name: 'Ann Actor', role: 'Lead', image: null }], crew: [{ role: 'Director', names: 'Dee Rector' }],
+		seasons: [], trailer_key: null, original_title: 'Far Film', imdb_id: null
+	} }));
+	await page.route('**/api/jellyfin/seerr/title/movie/1/similar', (r) => r.fulfill({ json: { items: [] } }));
+	await page.route('**/api/jellyfin/seerr/request', (r) => { wanted = r.request().postDataJSON(); return r.fulfill({ json: { ok: true, status: 'requested' } }); });
+	await page.route('**/api/jellyfin/seerr/person/9', (r) => r.fulfill({ json: {
+		id: 9, name: 'Ann Actor', biography: 'Born to act.', birth: '1980-01-01', death: null, birthplace: 'Oslo', department: 'Acting',
+		image: null, cast: [title(1, 'Far Film', 'requested'), title(2, 'Owned Film', 'available')], crew: []
+	} }));
+
+	await freshPage(page, '/jellyfin');
+	await expect(page.getByRole('heading', { name: 'Trending this week' })).toBeVisible();
+	await expect(page.getByRole('link', { name: /Hot Thing/ })).toBeVisible();
+	await page.getByRole('searchbox', { name: 'Search Jellyfin' }).fill('far');
+	await expect(page).toHaveURL(/[?&]q=far/); // follows typing
+	await expect(page.getByRole('heading', { name: 'Not in your library' })).toBeVisible();
+	await expect(page.getByRole('link', { name: /Owned Film/ })).toHaveCount(0);
+	await expect(page.getByRole('link', { name: 'Ann Actor', exact: true })).toHaveAttribute('href', '/jellyfin/person/9');
+
+	await page.getByRole('link', { name: 'Far Film (2026)' }).click();
+	await expect(page.getByRole('heading', { name: 'Far Film' })).toBeVisible();
+	await expect(page.getByText('Dee Rector')).toBeVisible();
+	await page.getByRole('button', { name: /Add to wanted/ }).click();
+	await expect(page.getByRole('button', { name: /Wanted/ })).toBeVisible();
+	expect(wanted).toEqual({ media_type: 'movie', tmdb_id: 1 });
+
+	await page.getByRole('link', { name: /Ann Actor/ }).click();
+	await expect(page.getByRole('heading', { name: 'Ann Actor' })).toBeVisible();
+	await expect(page.getByText('Born to act.')).toBeVisible();
+	await expect(page.getByRole('link', { name: /Owned Film/ })).toHaveAttribute('href', `/jellyfin/item/${movieId}`);
+});
+
+test('a library cast member opens their page with library titles and the online biography', async ({ page }) => {
+	const personId = 'f'.repeat(32);
+	await page.route(`**/api/jellyfin/items/${movieId}`, (route) => route.fulfill({ json: {
+		...item(movieId, 'Quiet Film', 'Movie'), people: [{ id: personId, name: 'An Actor', role: 'Detective', type: 'Actor', image: null }]
+	} }));
+	await page.route(`**/api/jellyfin/items/${movieId}/similar`, (r) => r.fulfill({ json: { items: [item(seriesId, 'Alike Show', 'Series')] } }));
+	await page.route(`**/api/jellyfin/people/${personId}`, (r) => r.fulfill({ json: {
+		id: personId, name: 'An Actor', overview: '', birth: null, death: null, birthplace: null, tmdb_id: 77, image: null,
+		items: [item(movieId, 'Quiet Film', 'Movie')]
+	} }));
+	await page.route('**/api/jellyfin/seerr/status', (r) => r.fulfill({ json: { configured: true, allowed: true } }));
+	await page.route('**/api/jellyfin/seerr/person/77', (r) => r.fulfill({ json: {
+		id: 77, name: 'An Actor', biography: 'A long career.', birth: null, death: null, birthplace: null, department: 'Acting',
+		image: null, cast: [title(3, 'Elsewhere Film')], crew: []
+	} }));
+	await freshPage(page, `/jellyfin/item/${movieId}`);
+	await expect(page.getByRole('heading', { name: 'More like this' })).toBeVisible();
+	await page.getByRole('link', { name: /An Actor/ }).click();
+	await expect(page.getByRole('heading', { name: 'An Actor' })).toBeVisible();
+	await expect(page.getByText('A long career.')).toBeVisible();
+	await expect(page.getByRole('heading', { name: 'In your library' })).toBeVisible();
+	await expect(page.getByRole('link', { name: /Elsewhere Film/ })).toHaveAttribute('href', '/jellyfin/title/movie/3');
 });

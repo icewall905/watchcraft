@@ -115,6 +115,8 @@ def init_db() -> None:
         from .commonroom import models as _commonroom_models  # noqa: F401
         SQLModel.metadata.create_all(connection)
         _migrate_knowledge_columns(connection)
+        if 'path' not in {c['name'] for c in inspect(connection).get_columns('capturedasset')}:
+            connection.exec_driver_sql("ALTER TABLE capturedasset ADD COLUMN path VARCHAR NOT NULL DEFAULT ''")
         if 'language' not in {c['name'] for c in inspect(connection).get_columns('crpost')}:
             connection.exec_driver_sql("ALTER TABLE crpost ADD COLUMN language VARCHAR NOT NULL DEFAULT ''")
             connection.exec_driver_sql('CREATE INDEX IF NOT EXISTS ix_crpost_language ON crpost (language)')

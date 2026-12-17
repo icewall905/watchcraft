@@ -7,6 +7,8 @@ DATA_DIR = Path(os.environ.get("BT_DATA_DIR", "./data")).resolve()
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 DB_PATH = DATA_DIR / "bt.sqlite3"
 COOKIES_PATH = DATA_DIR / "cookies.txt"
+# Captured pictures, clips and PDFs live here as plain files (rows in capturedasset keep only the metadata).
+ASSETS_DIR = Path(os.environ.get("BT_ASSETS_DIR", DATA_DIR / "assets")).resolve()
 MEDIA_DIR = Path(os.environ.get("BT_MEDIA_DIR", DATA_DIR / "media")).resolve()
 STATIC_DIR = Path(os.environ.get("BT_STATIC_DIR", Path(__file__).parent / "static"))
 
@@ -35,7 +37,7 @@ DEFAULT_SETTINGS: dict = {
         "language": os.environ.get("WC_STT_LANGUAGE", ""),
         "subtitles_enabled": os.environ.get("WC_STT_SUBTITLES_ENABLED", "true").lower() in ("true", "1", "yes"),
     },
-    "local_library": {"enabled": True, "asset_max_mb": 512, "rescue": True},
+    "local_library": {"enabled": True, "asset_max_mb": 512, "rescue": True, "asset_evict_oldest": False},
     # Older databases remain ready; init_db opts new installations into the guide.
     "setup": {"completed": True},
     # Hub web search: "none" | "searxng" (self-hosted, trusted URL) | "brave" (API key).

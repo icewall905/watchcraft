@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import SQLModel
 from bt import db
 from bt.db import init_db, session
-from bt.hub import capture, memes
+from bt.hub import assets, capture, memes
 from bt.hub.models import CaptureJob, CapturedAsset, ContentItem, ItemState
 from bt.models import Profile
 from bt.main import app
@@ -48,7 +48,7 @@ def test_video_capture_and_scoped_range_playback(client, monkeypatch, clip):
     capture.run(1, iid, 123)
     with session() as s:
         assert s.get(CaptureJob, (1, iid)).status == 'complete'
-        assert s.get(CapturedAsset, (iid, 'video')).data == clip
+        assert assets.read(s.get(CapturedAsset, (iid, 'video'))) == clip
         other = Profile(name='Other'); s.add(other); s.commit(); pid = other.id
     assert calls[0][1]['limit'] == capture.VIDEO_MAX_BYTES
     detail = client.get(f'/api/hub/items/{iid}', headers=H).json()

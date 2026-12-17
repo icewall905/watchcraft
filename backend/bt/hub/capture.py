@@ -15,6 +15,7 @@ from ..downloader.service import VID_RE
 from ..models import Download, Profile, Video
 from . import ai, rescue, slots, article_cleanup
 from .extract import TEXT_LIMIT, extract_page, page_links
+from . import assets
 from .models import ArticleText, CaptureJob, CapturedAsset, CapturedPage, ContentItem, CuratorDiscovery, ItemState, Source
 
 log = logging.getLogger(__name__)
@@ -266,9 +267,14 @@ def save_asset(pid, iid, kind, url, data, mime):
         if not hub_worker_allowed(s, pid) or not visible(s, pid, iid):
             raise ValueError('Profile no longer has access to this item.')
         old = s.get(CapturedAsset, (iid, kind))
-        used = s.exec(select(func.coalesce(func.sum(CapturedAsset.size), 0))).one()
-        if used - (old.size if old else 0) + len(data) > asset_cap(s):
-            raise ValueError('Local asset storage limit reached.')
+        used = assets.total_size(s)
+        over = used - (old.size if old else 0) + len(data) - asset_cap(s)
+        if over > 0:
+            if not get_settings(s)['local_library'].get('asset_evict_oldest'):
+                raise ValueError('Local asset storage limit reached.')
+            if assets.evict_oldest(s, over, keep=(iid, kind)) < over:
+                raise ValueError('Local asset storage limit reached.')
+            old = s.get(CapturedAsset, (iid, kind))
         affected = []
         if kind == 'video':
             # Posters may have been analyzed before the clip arrived, including by older releases.
@@ -282,8 +288,9 @@ def save_asset(pid, iid, kind, url, data, mime):
             for fid in formats:
                 fmt = s.get(MemeFormat, fid)
                 if fmt: _refresh_format(s, fmt)
-        asset = old or CapturedAsset(item_id=iid, kind=kind, mime=mime, data=data)
-        asset.mime, asset.data, asset.size, asset.source_url = mime, data, len(data), url
+        asset = old or CapturedAsset(item_id=iid, kind=kind, mime=mime, data=b'')
+        asset.mime, asset.source_url = mime, url
+        assets.write(asset, data)
         s.add(asset); s.flush()
         if kind in ('image', 'video'):
             from .memes import analyze_item

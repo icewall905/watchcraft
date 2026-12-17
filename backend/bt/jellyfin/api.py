@@ -32,7 +32,7 @@ _trailer_sig = URLSafeSerializer(SECRET, salt='jellyfin-trailer')
 
 ID = r'^[0-9a-fA-F-]{32,36}$'
 LIST_FIELDS = 'Overview,Genres,PrimaryImageAspectRatio,ChildCount,ProductionYear,OfficialRating,PremiereDate'
-DETAIL_FIELDS = LIST_FIELDS + ',People,MediaStreams,MediaSources,Taglines,Studios,ProductionLocations,OriginalTitle,RemoteTrailers,LocalTrailerCount'
+DETAIL_FIELDS = LIST_FIELDS + ',People,MediaStreams,MediaSources,Taglines,Studios,ProductionLocations,OriginalTitle,RemoteTrailers,LocalTrailerCount,ProviderIds'
 ITEM_TYPES = {'Movie', 'Series', 'Season', 'Episode', 'BoxSet', 'Video', 'MusicVideo', 'Folder', 'CollectionFolder'}
 SORTS = {'SortName', 'DateCreated', 'PremiereDate', 'CommunityRating', 'Random', 'DatePlayed', 'Runtime'}
 _KEY_PARAMS = {'api_key', 'apikey'}
@@ -370,7 +370,14 @@ def _enrich_detail(link, raw, out):
             studios = [studio['Name'] for studio in (series.get('Studios') or []) if studio.get('Name')]
     out.update(studios=studios, countries=raw.get('ProductionLocations') or [],
                tagline=next((line for line in (raw.get('Taglines') or []) if line), ''),
-               original_title=raw.get('OriginalTitle'), critic_rating=raw.get('CriticRating'))
+               original_title=raw.get('OriginalTitle'), critic_rating=raw.get('CriticRating'),
+               tmdb_id=_tmdb_id(raw))
+
+
+def _tmdb_id(raw) -> int | None:
+    ids = {k.lower(): v for k, v in (raw.get('ProviderIds') or {}).items()}
+    v = str(ids.get('tmdb') or '')
+    return int(v) if v.isdigit() else None
 
 
 @router.get('/items/{item_id}')
@@ -395,6 +402,35 @@ def detail(item_id: str, pid: int = Depends(require_jellyfin)):
         out['episodes'] = _items(pid, (_get(link, f'/Shows/{raw["SeriesId"]}/Episodes', seasonId=item_id,
                                             fields=LIST_FIELDS) or {}).get('Items'))
     return out
+
+
+@router.get('/items/{item_id}/similar')
+def similar(item_id: str, pid: int = Depends(require_jellyfin)):
+    """Jellyfin's "More like this" row."""
+    if not re.match(ID, item_id):
+        raise HTTPException(422, 'bad item id')
+    link = _link(pid)
+    try:
+        r = _get(link, f'/Items/{item_id}/Similar', limit=16, fields=LIST_FIELDS) or {}
+    except HTTPException:
+        return {'items': []}
+    return {'items': _items(pid, r.get('Items'))}
+
+
+@router.get('/people/{person_id}')
+def person(person_id: str, pid: int = Depends(require_jellyfin)):
+    """A cast or crew member as Jellyfin knows them, with their titles in this library."""
+    if not re.match(ID, person_id):
+        raise HTTPException(422, 'bad person id')
+    link = _link(pid)
+    raw = _get(link, f'/Items/{person_id}', fields='Overview,ProviderIds,PremiereDate,ProductionLocations') or {}
+    titles = (_get(link, '/Items', personIds=person_id, recursive=True, includeItemTypes='Movie,Series',
+                   sortBy='PremiereDate,SortName', sortOrder='Descending', limit=100, fields=LIST_FIELDS) or {}).get('Items')
+    tag = (raw.get('ImageTags') or {}).get('Primary')
+    return {'id': person_id, 'name': raw.get('Name') or '', 'overview': raw.get('Overview') or '',
+            'birth': (raw.get('PremiereDate') or '')[:10] or None, 'death': (raw.get('EndDate') or '')[:10] or None,
+            'birthplace': next(iter(raw.get('ProductionLocations') or []), None), 'tmdb_id': _tmdb_id(raw),
+            'image': _image_url(pid)(person_id, 'Primary', tag) if tag else None, 'items': _items(pid, titles)}
 
 
 @router.get('/shows/{series_id}/episodes')

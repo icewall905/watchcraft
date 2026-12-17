@@ -20,6 +20,7 @@ from PIL import Image
 from ..access import hub_allowed, is_child
 from ..db import get_kv, save_setting, session
 from .extract import drop_links
+from . import assets
 from .models import (CapturedAsset, ContentItem, Curator, CuratorDiscovery, CuratorSource, ItemState, MemeExample,
                      MemeFormat, MemeTrend, MemeTrendState, Source)
 
@@ -237,7 +238,7 @@ def analyze_item(s: Session, item: ContentItem) -> MemeExample | None:
     if asset or video:
         ex.has_media = True
         # A shared poster is not proof that two clips contain the same video.
-        ex.media_sha = media_sha(video.data) if video else ('' if is_video else media_sha(asset.data))
+        ex.media_sha = media_sha(assets.read(video)) if video else ('' if is_video else media_sha(assets.read(asset)))
         twin = s.exec(select(MemeExample).where(MemeExample.media_sha == ex.media_sha, MemeExample.media_sha != '', MemeExample.item_id != item.id,
                       MemeExample.dup_of == None).order_by(MemeExample.item_id)).first()  # noqa: E711
         if twin:
@@ -247,7 +248,7 @@ def analyze_item(s: Session, item: ContentItem) -> MemeExample | None:
                 _refresh_format(s, s.get(MemeFormat, twin.format_id))
             return ex
         try:
-            ex.phash = dhash(Image.open(io.BytesIO(asset.data))) if asset else ''
+            ex.phash = dhash(Image.open(io.BytesIO(assets.read(asset)))) if asset else ''
         except Exception:  # noqa: BLE001 — undecodable asset keeps exact-media dedup only
             ex.phash = ''
     else:

@@ -204,6 +204,8 @@ class CapturedAsset(SQLModel, table=True):
     data: bytes = Field(sa_column=Column(LargeBinary, nullable=False))
     size: int = 0
     source_url: str = ''
+    # Relative to ASSETS_DIR. Empty = legacy row whose bytes are still in `data` (moved by bt.hub.assets.migrate).
+    path: str = ''
 
 
 class CapturedPage(SQLModel, table=True):

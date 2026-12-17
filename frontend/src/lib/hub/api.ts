@@ -53,9 +53,9 @@ export const hub = {
 	importUrl: (url: string) => send<Item>('POST', '/items/import', { url }),
 	news: (params: Params, signal?: AbortSignal) => get<{ groups: NewsGroup[]; topics: Topic[]; mode?: 'foryou' | 'latest'; previous_visit?: number | null; new_count?: number; article_count?: number; story_count?: number; next_cursor?: string | null; total_stories?: number; total_articles?: number; total_capped?: boolean; limit?: number; seed?: string; visit_at?: number; supply?: { target: number; window_days: number; available: number; shortfall: number; met: boolean; pending_review: number; as_of: number; ready_count?: number; ready_target?: number; ready_shortfall?: number; candidate_count?: number; candidate_target?: number } }>('/news' + qs(params), signal),
 
-	captureStatus: () => get<{ counts: Record<string, number>; asset_bytes: number; asset_limit: number; enabled: boolean; asset_max_mb: number; rescue: boolean }>('/capture/status'),
-	setCaptureSettings: (enabled: boolean, asset_max_mb: number, rescue: boolean) =>
-		send<{ enabled: boolean; asset_max_mb: number; rescue: boolean }>('PUT', '/capture/settings', { enabled, asset_max_mb, rescue }),
+	captureStatus: () => get<{ counts: Record<string, number>; asset_bytes: number; asset_limit: number; enabled: boolean; asset_max_mb: number; rescue: boolean; asset_evict_oldest?: boolean }>('/capture/status'),
+	setCaptureSettings: (enabled: boolean, asset_max_mb: number, rescue: boolean, asset_evict_oldest = false) =>
+		send<{ enabled: boolean; asset_max_mb: number; rescue: boolean; asset_evict_oldest: boolean }>('PUT', '/capture/settings', { enabled, asset_max_mb, rescue, asset_evict_oldest }),
 	retryCaptures: () => send<{ queued: number }>('POST', '/capture/retry-failed'),
 	queueCapture: (id: number) => send<{ status: string }>('POST', `/items/${id}/capture/queue`),
 	captureItem: (id: number) => send<{ ok: boolean }>('POST', `/items/${id}/capture`),

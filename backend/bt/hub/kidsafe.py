@@ -18,6 +18,7 @@ from sqlmodel import Session, select
 from ..db import get_settings
 from ..models import Profile
 from . import ai
+from . import assets
 from .models import CapturedAsset, ContentItem, CuratorDiscovery, ItemState, KidSafeVerdict
 
 log = logging.getLogger(__name__)
@@ -213,7 +214,7 @@ def _picture(s: Session, item: ContentItem) -> str | None:
         return None
     try:
         from .moodboards import vision_image
-        return vision_image(asset.data)
+        return vision_image(assets.read(asset))
     except Exception:  # noqa: BLE001 — unreadable picture: judged as if it had none
         return None
 
@@ -318,7 +319,7 @@ def _invalidate(session, _ctx, _instances):
     for obj in session.dirty:
         if isinstance(obj, ContentItem) and obj.id is not None and _changed(obj, JUDGED_FIELDS):
             stale.add(obj.id)
-        elif isinstance(obj, CapturedAsset) and _changed(obj, ('data',)):
+        elif isinstance(obj, CapturedAsset) and _changed(obj, ('data', 'size', 'source_url')):
             stale.add(obj.item_id)
     for obj in session.new:
         if isinstance(obj, CapturedAsset) and obj.item_id is not None:

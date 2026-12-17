@@ -1,0 +1,134 @@
+import os
+import tempfile
+
+os.environ.setdefault('BT_DATA_DIR', tempfile.mkdtemp(prefix='bt-seerr-test-'))
+
+import json
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlmodel import select
+
+from bt.db import drop_kv, init_db, session
+from bt.jellyfin import seerr
+from bt.jellyfin.models import JellyfinLink
+from bt.main import app
+
+KEY = 'seerr-secret-key'
+
+
+class FakeSeerr:
+    def __init__(self):
+        self.calls: list[httpx.Request] = []
+        self.requests: list[dict] = []
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        self.calls.append(req)
+        p, q = req.url.path.removeprefix('/api/v1'), dict(req.url.params)
+        if p == '/status':
+            return httpx.Response(200, json={'version': '2.5.0'})
+        if req.headers.get('x-api-key') != KEY:
+            return httpx.Response(401)
+        if p == '/auth/me':
+            return httpx.Response(200, json={'id': 1})
+        if p == '/search':
+            return httpx.Response(200, json={'results': [
+                {'id': 603, 'mediaType': 'movie', 'title': 'The Matrix', 'releaseDate': '1999-03-30', 'posterPath': '/m.jpg',
+                 'mediaInfo': {'status': 5, 'jellyfinMediaId': 'a' * 32}},
+                {'id': 1399, 'mediaType': 'tv', 'name': 'Game of Thrones', 'firstAirDate': '2011-04-17'},
+                {'id': 6384, 'mediaType': 'person', 'name': 'Keanu Reeves', 'profilePath': '/k.jpg',
+                 'knownFor': [{'id': 603, 'mediaType': 'movie', 'title': 'The Matrix'}]},
+            ]})
+        if p == '/discover/movies':
+            assert 'primaryReleaseDateGte' in q
+            return httpx.Response(200, json={'results': [{'id': 1, 'title': 'New One', 'releaseDate': '2026-11-01',
+                                                          'posterPath': '/evil/../x.jpg'}], 'totalPages': 3})
+        if p == '/movie/603':
+            return httpx.Response(200, json={
+                'id': 603, 'title': 'The Matrix', 'releaseDate': '1999-03-30', 'runtime': 136, 'genres': [{'name': 'Action'}],
+                'credits': {'cast': [{'id': 6384, 'name': 'Keanu Reeves', 'character': 'Neo'}],
+                            'crew': [{'job': 'Director', 'name': 'Lana Wachowski'}, {'job': 'Director', 'name': 'Lilly Wachowski'}]},
+                'relatedVideos': [{'site': 'YouTube', 'type': 'Trailer', 'key': 'vKQi3bBA1y8'}],
+                'releases': {'results': [{'iso_3166_1': 'US', 'release_dates': [{'certification': 'R'}]}]}})
+        if p == '/tv/1399':
+            return httpx.Response(200, json={'id': 1399, 'name': 'Game of Thrones', 'seasons': [
+                {'seasonNumber': 0, 'name': 'Specials'}, {'seasonNumber': 1, 'episodeCount': 10}],
+                'mediaInfo': {'status': 4, 'seasons': [{'seasonNumber': 1, 'status': 5}]}})
+        if p == '/person/6384':
+            return httpx.Response(200, json={'id': 6384, 'name': 'Keanu Reeves', 'biography': 'Actor.', 'birthday': '1964-09-02'})
+        if p == '/person/6384/combined_credits':
+            return httpx.Response(200, json={'cast': [
+                {'id': 603, 'mediaType': 'movie', 'title': 'The Matrix', 'popularity': 50},
+                {'id': 245891, 'mediaType': 'movie', 'title': 'John Wick', 'popularity': 80}], 'crew': []})
+        if p == '/user':
+            return httpx.Response(200, json={'results': [{'id': 7, 'jellyfinUserId': 'U1'}]})
+        if p == '/request' and req.method == 'POST':
+            body = json.loads(req.content)
+            self.requests.append(body)
+            return httpx.Response(201, json={'id': 1, 'media': {'status': 2}})
+        return httpx.Response(404)
+
+
+@pytest.fixture
+def fake(monkeypatch):
+    f = FakeSeerr()
+    monkeypatch.setattr(seerr, 'transport', httpx.MockTransport(f))
+    init_db()
+    drop_kv(seerr.CONFIG_KEY)
+    seerr.clear_cache()
+    with session() as s:
+        for row in s.exec(select(JellyfinLink)).all():
+            s.delete(row)
+        s.commit()
+    yield f
+    drop_kv(seerr.CONFIG_KEY)
+    seerr.clear_cache()
+
+
+def test_config_search_detail_request(fake):
+    with TestClient(app) as c:
+        assert c.get('/api/jellyfin/seerr/status').json()['configured'] is False
+        assert c.get('/api/jellyfin/seerr/search', params={'q': 'matrix'}).status_code == 409
+        assert c.put('/api/jellyfin/seerr/config', json={'url': 'seerr.lan:5055', 'api_key': 'wrong'}).status_code == 502
+        r = c.put('/api/jellyfin/seerr/config', json={'url': 'seerr.lan:5055', 'api_key': KEY})
+        assert r.status_code == 200 and KEY not in r.text
+        cfg = c.get('/api/jellyfin/seerr/config').json()
+        assert cfg == {'url': 'http://seerr.lan:5055', 'has_key': True}
+        # Blank key on save keeps the stored one.
+        assert c.put('/api/jellyfin/seerr/config', json={'url': 'seerr.lan:5055', 'api_key': ''}).status_code == 200
+
+        s = c.get('/api/jellyfin/seerr/search', params={'q': 'matrix'}).json()
+        assert [t['title'] for t in s['titles']] == ['The Matrix', 'Game of Thrones']
+        m = s['titles'][0]
+        assert m['status'] == 'available' and m['jellyfin_id'] == 'a' * 32 and m['year'] == 1999
+        assert m['poster'] == '/api/jellyfin/seerr/img/w342/m.jpg'
+        assert s['people'][0]['known_for'] == ['The Matrix']
+
+        row = c.get('/api/jellyfin/seerr/discover/new_digital').json()
+        assert row['items'][0]['poster'] is None  # path traversal rejected
+        assert c.get('/api/jellyfin/seerr/discover/nope').status_code == 404
+
+        d = c.get('/api/jellyfin/seerr/title/movie/603').json()
+        assert d['cast'][0]['role'] == 'Neo' and d['official_rating'] == 'R' and d['trailer_key'] == 'vKQi3bBA1y8'
+        assert d['crew'][0] == {'role': 'Director', 'names': 'Lana Wachowski, Lilly Wachowski'}
+        tv = c.get('/api/jellyfin/seerr/title/tv/1399').json()
+        assert tv['status'] == 'partial' and tv['seasons'] == [
+            {'number': 1, 'name': 'Season 1', 'episodes': 10, 'date': None, 'status': 'available'}]
+
+        p = c.get('/api/jellyfin/seerr/person/6384').json()
+        assert [t['title'] for t in p['cast']] == ['John Wick', 'The Matrix']
+        assert c.get('/api/jellyfin/seerr/person-by-name', params={'name': 'keanu reeves'}).json() == {'id': 6384}
+
+        with session() as sess:
+            sess.add(JellyfinLink(profile_id=1, user_id='u1', token='t'))
+            sess.commit()
+        r = c.post('/api/jellyfin/seerr/request', json={'media_type': 'tv', 'tmdb_id': 1399, 'seasons': [2, 0, 2]})
+        assert r.json() == {'ok': True, 'status': 'requested'}
+        assert fake.requests[-1] == {'mediaType': 'tv', 'mediaId': 1399, 'seasons': [2], 'userId': 7}
+        c.post('/api/jellyfin/seerr/request', json={'media_type': 'movie', 'tmdb_id': 603})
+        assert fake.requests[-1] == {'mediaType': 'movie', 'mediaId': 603, 'userId': 7}
+        assert c.post('/api/jellyfin/seerr/request', json={'media_type': 'book', 'tmdb_id': 1}).status_code == 422
+
+        assert c.get('/api/jellyfin/seerr/img/w342/..%2Fx.jpg').status_code == 404
+        assert c.get('/api/jellyfin/seerr/img/huge/x.jpg').status_code == 404

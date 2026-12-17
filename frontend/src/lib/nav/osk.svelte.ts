@@ -27,6 +27,7 @@ class OskStore {
 		if (el && submit) {
 			el.dispatchEvent(new Event('change', { bubbles: true }));
 			el.dispatchEvent(new CustomEvent('osksubmit', { bubbles: true }));
+			nav.oskSubmitted(el);
 		}
 	}
 }

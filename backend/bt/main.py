@@ -18,6 +18,7 @@ from .commonroom import api as commonroom_api, expedition as commonroom_expediti
 from .api import agent as agent_api
 from .music import api as music_api, service as music_service
 from .jellyfin import api as jellyfin_api
+from .jellyfin import seerr as jellyfin_seerr
 from .api import core
 from .api import accounts as accounts_api
 from .api import proxy as proxy_api
@@ -28,6 +29,7 @@ from .api import playback
 from .api import speech
 from .api import subtitles as subtitle_api
 from . import subtitle_jobs
+from .hub import assets as hub_assets
 from .config import STATIC_DIR
 from .db import init_db
 
@@ -44,6 +46,7 @@ async def lifespan(_app):
     hunts = asyncio.create_task(board_curator.scheduler())
     room = asyncio.create_task(commonroom_scheduler.scheduler())
     room_hunts = asyncio.create_task(commonroom_expedition.scheduler())
+    assets_task = asyncio.create_task(hub_assets.migrate_loop())
     subs = (asyncio.create_task(subtitle_jobs.worker())
             if os.environ.get('BT_SUBTITLE_WORKER', '1').lower() in ('1', 'true', 'yes') else None)
     try:
@@ -59,9 +62,10 @@ async def lifespan(_app):
         hunts.cancel()
         room.cancel()
         room_hunts.cancel()
+        assets_task.cancel()
         if subs:
             subs.cancel()
-        for running in (task, fronts, watches, watch_push, boards, moods, imports, hunts, room, room_hunts, subs):
+        for running in (task, fronts, watches, watch_push, boards, moods, imports, hunts, room, room_hunts, assets_task, subs):
             if running is None:
                 continue
             with suppress(asyncio.CancelledError):
@@ -105,6 +109,7 @@ app.include_router(subtitle_api.router, prefix="/api")
 
 app.include_router(agent_api.router, prefix="/api")
 app.include_router(music_api.router, prefix="/api")
+app.include_router(jellyfin_seerr.router, prefix="/api")
 app.include_router(jellyfin_api.router, prefix="/api")
 
 @app.get("/api/health")

@@ -7,7 +7,7 @@ from sqlmodel import SQLModel
 
 from bt import db
 from bt.db import init_db, session
-from bt.hub import capture
+from bt.hub import assets, capture
 from bt.hub.models import (CaptureJob, CapturedAsset, CapturedPage, ContentItem, CuratorDiscovery,
                            ItemState, MasterQueue)
 from bt.models import Profile
@@ -119,7 +119,7 @@ def test_social_news_archives_original_image_and_upgrades_thumbnail(monkeypatch,
     with session() as s:
         asset = s.get(CapturedAsset, (iid, 'image'))
         assert asset.source_url == original
-        assert asset.data == image_data
+        assert assets.read(asset) == image_data
         assert s.get(ContentItem, iid).body == 'Complete message text'
         assert s.get(CaptureJob, (1, iid)).status == 'complete'
     assert calls == [original]
@@ -163,7 +163,7 @@ def test_pdf_ocr_recovers_empty_or_broken_text_layer(monkeypatch, text_failure, 
         assert job.status == 'partial'
         assert job.error == ('Document: Storage full; ' if asset_failure else '') + 'Image: Poster unavailable'
         asset = s.get(CapturedAsset, (iid, 'document'))
-        assert asset is None if asset_failure else asset.data == PDF
+        assert asset is None if asset_failure else assets.read(asset) == PDF
     assert calls == ['https://example.org/paper.pdf', 'https://example.org/poster.png']
 
 

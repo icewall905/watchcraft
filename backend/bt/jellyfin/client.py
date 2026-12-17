@@ -187,7 +187,7 @@ def item(raw: dict, image_url) -> dict:
     }
     if raw.get('People'):
         out['people'] = [
-            {'name': person['Name'], 'role': person.get('Role') or '', 'type': person.get('Type') or '',
+            {'id': person.get('Id') or '', 'name': person['Name'], 'role': person.get('Role') or '', 'type': person.get('Type') or '',
              'image': image_url(person['Id'], 'Primary', person['PrimaryImageTag'])
              if person.get('Id') and person.get('PrimaryImageTag') else None}
             for person in raw['People'] if person.get('Name')

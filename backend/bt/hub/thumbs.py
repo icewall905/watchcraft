@@ -13,6 +13,7 @@ from sqlalchemy import func
 from sqlmodel import Session, select
 
 from ..config import DATA_DIR
+from . import assets
 from .models import CapturedAsset
 
 log = logging.getLogger(__name__)
@@ -34,7 +35,7 @@ def path(iid: int, w: int, size: int) -> Path:
 
 
 def _sizes(s: Session, ids) -> dict[int, int]:
-    return dict(s.exec(select(CapturedAsset.item_id, func.length(CapturedAsset.data))
+    return dict(s.exec(select(CapturedAsset.item_id, assets.size_expr())
                        .where(CapturedAsset.kind == 'image', CapturedAsset.item_id.in_(list(ids)))).all())
 
 
@@ -67,7 +68,7 @@ def get(s: Session, iid: int, w: int) -> bytes | None:
     asset = s.get(CapturedAsset, (iid, 'image'))
     if not asset:
         return None
-    data = render(asset.data, w)
+    data = render(assets.read(asset), w)
     if data is None:
         return None
     p.parent.mkdir(parents=True, exist_ok=True)

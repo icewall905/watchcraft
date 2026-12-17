@@ -1,0 +1,46 @@
+/* Shared look of The Marquee's online title and person pages (scoped by .jf-detail). */
+.jf-detail { position: relative; padding-bottom: 3rem; animation: jf-in 0.22s ease both; }
+.jf-detail .bd {
+	position: absolute; inset: 0 0 auto 0; height: 70vh; background-size: cover; background-position: center top;
+	mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0.45), transparent); pointer-events: none;
+}
+.jf-detail .hero { position: relative; display: flex; gap: 2rem; padding: 2rem var(--gutter) 1rem; align-items: flex-start; }
+.jf-detail .poster { width: clamp(9rem, 18vw, 16rem); aspect-ratio: 2 / 3; object-fit: cover; border-radius: var(--r-md); box-shadow: var(--shadow-lg); flex: none; background: var(--surface-solid); }
+.jf-detail img { opacity: 0; transition: opacity 0.25s ease; }
+.jf-detail img.in { opacity: 1; }
+.jf-detail .meta { display: grid; gap: 0.7rem; max-width: 52rem; min-width: 0; }
+.jf-detail h1 { margin: 0; font-family: var(--font-display); font-size: var(--fs-xl); }
+.jf-detail .facts { margin: 0; color: var(--muted); }
+.jf-detail .rating { border: 1px solid var(--line); padding: 0 0.3rem; border-radius: 0.25rem; }
+.jf-detail .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.jf-detail .ov { margin: 0; line-height: var(--lh-body); white-space: pre-line; }
+.jf-detail .tagline { color: var(--muted); font-style: italic; margin: 0; }
+.jf-detail .details-section { position: relative; padding: 1rem var(--gutter); }
+.jf-detail .details-section h2 { margin: 0 0 0.65rem; font-size: var(--fs-lg); }
+.jf-detail .seasons { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+.jf-detail .cast, .jf-detail .metadata { display: grid; gap: 0.6rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); padding: 0; margin: 0; }
+.jf-detail .cast { list-style: none; }
+.jf-detail .person {
+	display: flex; align-items: center; gap: 0.65rem; padding: 0.45rem; background: var(--surface-solid); border-radius: var(--r-md);
+	color: inherit; text-decoration: none; border: 1px solid transparent; transition: border-color 0.15s ease, transform 0.15s ease;
+}
+.jf-detail a.person:hover, .jf-detail a.person:focus-visible { border-color: var(--accent); transform: translateY(-1px); }
+.jf-detail .person img, .jf-detail .initial { width: 2.6rem; height: 3.2rem; border-radius: 0.35rem; object-fit: cover; flex: none; }
+.jf-detail .initial { display: grid; place-items: center; background: var(--surface-2); color: var(--muted); }
+.jf-detail .person div { min-width: 0; overflow-wrap: anywhere; }
+.jf-detail .person span { display: block; }
+.jf-detail .metadata > div { border-top: 1px solid var(--line); padding-top: 0.55rem; }
+.jf-detail .metadata dt { color: var(--muted); font-size: var(--fs-sm); }
+.jf-detail .metadata dd { margin: 0.2rem 0 0; overflow-wrap: anywhere; }
+.jf-detail .err { color: var(--bad); }
+.jf-detail .pad { padding: 1rem var(--gutter); }
+.jf-detail .ghost, .jf-detail .line {
+	display: block; border-radius: var(--r-md); background: var(--surface-solid); animation: jf-pulse 1.2s ease-in-out infinite alternate;
+}
+.jf-detail .line { height: 1.1rem; border-radius: 0.4rem; }
+.jf-detail .w40 { width: 40%; } .jf-detail .w60 { width: 60%; height: 2rem; } .jf-detail .w80 { width: 80%; height: 4rem; }
+.jf-detail .skeleton .meta { flex: 1; }
+@keyframes jf-in { from { opacity: 0; transform: translateY(6px); } }
+@keyframes jf-pulse { from { opacity: 0.45; } to { opacity: 0.8; } }
+@media (max-width: 640px) { .jf-detail .hero { flex-direction: column; } }
+@media (prefers-reduced-motion: reduce) { .jf-detail, .jf-detail .ghost, .jf-detail .line { animation: none; } }

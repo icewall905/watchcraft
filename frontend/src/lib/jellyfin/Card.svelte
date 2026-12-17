@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { focusable } from '$lib/nav';
 	import { href, img, subtitleLine, type Item } from './api';
+	import { fadein } from './fadein';
 
 	let { item, wide = false, group }: { item: Item; wide?: boolean; group?: string } = $props();
 	const src = $derived(wide ? img(item.thumb ?? item.backdrop ?? item.image, 480) : img(item.image ?? item.thumb, 300));
@@ -8,7 +9,7 @@
 
 <a class="card" class:wide href={href(item)} use:focusable={{ group }} aria-label={item.type === 'Episode' ? `${item.series_name}: ${item.name}` : item.name}>
 	<span class="art">
-		{#if src}<img {src} alt="" loading="lazy" />{:else}<span class="ph">{item.name.slice(0, 1)}</span>{/if}
+		{#if src}<img {src} alt="" loading="lazy" decoding="async" use:fadein />{:else}<span class="ph">{item.name.slice(0, 1)}</span>{/if}
 		{#if item.played}<span class="badge done" aria-label="Watched">✓</span>
 		{:else if item.unplayed}<span class="badge">{item.unplayed}</span>{/if}
 		{#if item.progress > 0 && !item.played}<span class="bar"><i style:width="{Math.round(item.progress * 100)}%"></i></span>{/if}
@@ -36,9 +37,11 @@
 		overflow: hidden;
 		background: var(--surface-solid, #222);
 		box-shadow: var(--shadow-calm);
+		transition: transform 0.18s var(--ease, ease), box-shadow 0.18s var(--ease, ease);
 	}
 	.wide .art { aspect-ratio: 16 / 9; }
-	img { width: 100%; height: 100%; object-fit: cover; display: block; }
+	img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity 0.25s ease; }
+	img:global(.in) { opacity: 1; }
 	.ph { display: grid; place-items: center; height: 100%; font-size: 2.5rem; color: var(--muted); }
 	.badge {
 		position: absolute; top: 0.4rem; right: 0.4rem; min-width: 1.5rem; padding: 0.1rem 0.4rem;
@@ -49,5 +52,6 @@
 	.bar i { display: block; height: 100%; background: var(--accent); }
 	.t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 	.s { font-size: var(--fs-sm); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-	.card:focus-visible .art, .card:hover .art { outline: 3px solid var(--accent); outline-offset: 2px; }
+	.card:focus-visible .art, .card:hover .art { transform: scale(1.04); box-shadow: 0 0 0 3px var(--accent), var(--shadow-lg); }
+	@media (prefers-reduced-motion: reduce) { .art, img { transition: none; } }
 </style>

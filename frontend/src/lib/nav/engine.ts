@@ -588,6 +588,15 @@ class NavEngine {
 		el.click();
 	}
 
+	/**
+	 * The on-screen keyboard's OK on a text input: inputs without their own select action submit their form,
+	 * like Enter on a physical keyboard does (inputs with one handle `osksubmit` themselves).
+	 */
+	oskSubmitted(el: HTMLInputElement | HTMLTextAreaElement) {
+		if (this.entries.get(el)?.opts.onSelect) return;
+		if (el instanceof HTMLInputElement) el.form?.requestSubmit();
+	}
+
 	// ---------- keyboard
 
 	private onKeyDown(e: KeyboardEvent) {

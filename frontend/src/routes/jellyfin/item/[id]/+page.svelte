@@ -5,7 +5,8 @@
 	import Row from '$lib/components/Row.svelte';
 	import Card from '$lib/jellyfin/Card.svelte';
 	import TrailerPlayer from '$lib/jellyfin/TrailerPlayer.svelte';
-	import { fmtRuntime, fmtTime, img, jellyfin, subtitleLine, type Item } from '$lib/jellyfin/api';
+	import { fmtRuntime, fmtTime, img, jellyfin, peek, remember, subtitleLine, type Item } from '$lib/jellyfin/api';
+	import { fadein } from '$lib/jellyfin/fadein';
 	import { playback } from '$lib/stores/playback.svelte';
 	import { session } from '$lib/stores/session.svelte';
 
@@ -15,13 +16,17 @@
 	let episodes = $state<Item[]>([]);
 	let failed = $state('');
 	let trailerOpen = $state(false);
+	let similar = $state<Item[]>([]);
 
 	$effect(() => {
 		const v = id;
 		const version = session.version;
 		let cancelled = false;
-		it = null; failed = ''; episodes = []; season = null; trailerOpen = false;
-		jellyfin.item(v).then((r) => {
+		const key = `jf:item:${v}:${version}`;
+		// A title opened before shows at once; the fresh copy replaces it when it arrives.
+		it = peek<Item>(key) ?? null; failed = ''; episodes = []; season = null; trailerOpen = false; similar = [];
+		jellyfin.similar(v).then((r) => { if (!cancelled && v === id) similar = r.items; }).catch(() => {});
+		remember(key, () => jellyfin.item(v)).then((r) => {
 			if (cancelled || v !== id || version !== session.version) return;
 			it = r;
 			if (r.type === 'Series' && r.seasons?.length) {
@@ -97,7 +102,7 @@
 	{:else if it}
 		{#if it.backdrop}<div class="bd" style:background-image="url({img(it.backdrop, 1600)})" aria-hidden="true"></div>{/if}
 		<section class="hero">
-			{#if it.image}<img class="poster" src={img(it.image, 400)} alt="" />{/if}
+			{#if it.image}<img class="poster" src={img(it.image, 400)} alt="" use:fadein />{/if}
 			<div class="meta">
 				{#if it.series_name && it.series_id}<a class="series" href="/jellyfin/item/{it.series_id}">{it.series_name}</a>{/if}
 				<h1>{it.name}</h1>
@@ -165,10 +170,17 @@
 				<h2 id="cast-heading">Cast</h2>
 				<ul class="cast">
 					{#each cast as person}
-						<li class="person">
-							{#if person.image}<img src={img(person.image, 120)} alt="" loading="lazy" />
-							{:else}<span class="initial" aria-hidden="true">{person.name.slice(0, 1)}</span>{/if}
-							<div><strong>{person.name}</strong>{#if person.role}<span class="small muted">{person.role}</span>{/if}</div>
+						<li>
+							{#snippet face()}
+								{#if person.image}<img src={img(person.image, 120)} alt="" loading="lazy" use:fadein />
+								{:else}<span class="initial" aria-hidden="true">{person.name.slice(0, 1)}</span>{/if}
+								<div><strong>{person.name}</strong>{#if person.role}<span class="small muted">{person.role}</span>{/if}</div>
+							{/snippet}
+							{#if person.id}
+								<a class="person" href={`/jellyfin/person/${person.id}`} use:focusable={{ group: 'd-cast' }}>{@render face()}</a>
+							{:else}
+								<div class="person">{@render face()}</div>
+							{/if}
 						</li>
 					{/each}
 				</ul>
@@ -185,13 +197,17 @@
 			</section>
 		{/if}
 
+		{#if similar.length && it.type !== 'Episode' && it.type !== 'Season'}
+			<Row title="More like this">{#each similar as s (s.id)}<Card item={s} />{/each}</Row>
+		{/if}
+
 		{#if it.type === 'BoxSet' || (it.is_folder && it.type !== 'Series' && it.type !== 'Season')}
 			{#await jellyfin.items({ parent_id: it.id, sort: 'PremiereDate' }) then r}
 				<Row title="In this collection">{#each r.items as c (c.id)}<Card item={c} />{/each}</Row>
 			{/await}
 		{/if}
 	{:else}
-		<p class="muted pad">Loading…</p>
+		<div class="hero" aria-busy="true"><span class="poster ghost"></span><div class="meta grow"><span class="line w60"></span><span class="line w40"></span><span class="line w80"></span></div></div>
 	{/if}
 </div>
 
@@ -221,7 +237,22 @@
 	.details-section h2 { margin: 0 0 .65rem; font-size: var(--fs-lg); }
 	.cast, .metadata { display: grid; gap: .6rem 1rem; grid-template-columns: repeat(auto-fit, minmax(min(100%, 13rem), 1fr)); padding: 0; margin: 0; }
 	.cast { list-style: none; }
-	.person { display: flex; align-items: center; gap: .65rem; padding: .45rem; background: var(--surface-solid); border-radius: var(--r-md); }
+	.person {
+		display: flex; align-items: center; gap: .65rem; padding: .45rem; background: var(--surface-solid); border-radius: var(--r-md);
+		color: inherit; text-decoration: none; border: 1px solid transparent; transition: border-color .15s ease, transform .15s ease;
+	}
+	.person:hover, .person:focus-visible { border-color: var(--accent); transform: translateY(-1px); }
+	img { opacity: 0; transition: opacity .25s ease; }
+	img:global(.in) { opacity: 1; }
+	.detail { animation: jf-in .22s ease both; }
+	@keyframes jf-in { from { opacity: 0; transform: translateY(6px); } }
+	.poster { aspect-ratio: 2 / 3; object-fit: cover; background: var(--surface-solid); }
+	.ghost, .line { display: block; border-radius: var(--r-md); background: var(--surface-solid); animation: pulse-bg 1.2s ease-in-out infinite alternate; }
+	.line { height: 1.1rem; border-radius: .4rem; }
+	.w40 { width: 40%; } .w60 { width: 60%; height: 2rem; } .w80 { width: 80%; height: 4rem; }
+	.grow { flex: 1; }
+	@keyframes pulse-bg { from { opacity: .45; } to { opacity: .8; } }
+	@media (prefers-reduced-motion: reduce) { .detail, .ghost, .line { animation: none; } }
 	.person img, .initial { width: 2.6rem; height: 3.2rem; border-radius: .35rem; object-fit: cover; flex: none; }
 	.initial { display: grid; place-items: center; background: var(--surface-2); color: var(--muted); }
 	.person div { min-width: 0; overflow-wrap: anywhere; }
