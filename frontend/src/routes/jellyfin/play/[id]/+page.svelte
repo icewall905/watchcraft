@@ -88,7 +88,12 @@
 				if (mine !== loadSeq) return;
 				shakaPlayer = new shaka.Player();
 				await shakaPlayer.attach(video);
-				shakaPlayer.configure({ streaming: { bufferingGoal: 30, rebufferingGoal: 2 } });
+				shakaPlayer.configure({
+					streaming: { bufferingGoal: 30, rebufferingGoal: 2 },
+					// Looking for embedded captions fetches the middle and last segments before playback starts, and
+					// Jellyfin restarts its transcode for each jump. Subtitles come from Jellyfin as separate VTT.
+					manifest: { hls: { disableClosedCaptionsDetection: true } }
+				});
 				shakaPlayer.addEventListener('error', (ev: any) => { console.warn('jellyfin shaka error', ev.detail); failed = `Playback error ${ev.detail?.code ?? ''}`.trim(); });
 				await shakaPlayer.load(r.url, r.start_s || undefined);
 			} else {
