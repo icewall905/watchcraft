@@ -98,7 +98,7 @@ internal class WebFallbackHolder {
     private var tvModeApplied: Boolean = false
     private var updateCheckedOnLaunch: Boolean = false
     private var disposed: Boolean = false
-    private var screenVisible: Boolean = false
+    private val presence = ScreenPresence()
     private var hostResumed: Boolean = false
     private var networkWatching: Boolean = false
 
@@ -154,14 +154,13 @@ internal class WebFallbackHolder {
 
     /** The composable entered the tree: the page may render again. */
     fun onScreenShown() {
-        screenVisible = true
+        presence.shown()
         updateWebLifecycle()
     }
 
     /** The composable left the tree (another route): keep the page, stop it drawing in the background. */
     fun onScreenHidden() {
-        screenVisible = false
-        fullscreen.exit()
+        if (!presence.hidden()) fullscreen.exit()
         updateWebLifecycle()
     }
 
@@ -200,7 +199,7 @@ internal class WebFallbackHolder {
 
     private fun updateWebLifecycle() {
         val web = state.webView ?: return
-        if (screenVisible && hostResumed) web.onResume() else web.onPause()
+        if (presence.visible && hostResumed) web.onResume() else web.onPause()
     }
 
     // ---------------------------------------------------------------- the page
