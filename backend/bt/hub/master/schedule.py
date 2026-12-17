@@ -100,6 +100,9 @@ def claim_now(pid: int, now: float | None = None) -> int | None:
     return claim(pid, now, NIGHT_LEASE)
 
 
+MANUAL_WAIT = 30 * 60  # longest a manual rebuild waits for the model before using the rules verdicts
+
+
 def _manual_pending(pid: int) -> bool:
     state = get_kv(f'watchcraft_master_manual:{pid}', {})
     return state.get('requested_at', 0) > state.get('completed_at', 0)
@@ -111,9 +114,12 @@ def _manual_rebuild(s, pid: int, out: dict, band: bool = True) -> None:
     state = get_kv(key, {}, s=s)
     if state.get('requested_at', 0) <= state.get('completed_at', 0):
         return
-    if out.get('model', {}).get('stopped') in {'video busy', 'model error'}:
+    # Wait for the model to read what is new, but not forever: an image meme it cannot see stays
+    # "uncertain" on every pass, which used to leave Regenerate polishing all day.
+    waiting = time.time() - state.get('requested_at', 0) < MANUAL_WAIT
+    if waiting and out.get('model', {}).get('stopped') in {'video busy', 'model error'}:
         return
-    if judge.ai.enabled() and judge.candidates(s, pid, time.time(), 1, band=band):
+    if waiting and judge.ai.enabled() and judge.candidates(s, pid, time.time(), 1, band=band):
         return
     ed = s.exec(select(edition.Edition).where(edition.Edition.profile_id == pid, edition.Edition.day == edition.today())).first()
     if ed:

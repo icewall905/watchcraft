@@ -430,7 +430,7 @@ def test_manual_rebuild_releases_seen_placements_in_both_passes(monkeypatch, nig
 
 
 def test_manual_model_error_keeps_request_pending(monkeypatch):
-    save_setting('watchcraft_master_manual:1', {'requested_at': 1, 'completed_at': 0})
+    save_setting('watchcraft_master_manual:1', {'requested_at': time.time(), 'completed_at': 0})
     monkeypatch.setattr(judge, 'judge', lambda *a, **kw: {'judged': 0, 'stopped': 'model error'})
     schedule.mark(1)
     run_pass()
@@ -439,7 +439,7 @@ def test_manual_model_error_keeps_request_pending(monkeypatch):
 
 
 def test_manual_exceptions_retry_after_normal_attempt_limit(monkeypatch):
-    save_setting('watchcraft_master_manual:1', {'requested_at': 1, 'completed_at': 0})
+    save_setting('watchcraft_master_manual:1', {'requested_at': time.time(), 'completed_at': 0})
     def fail(*a, **kw):
         raise RuntimeError('temporary failure')
     monkeypatch.setattr(judge, 'judge', fail)
@@ -451,7 +451,7 @@ def test_manual_exceptions_retry_after_normal_attempt_limit(monkeypatch):
 
 
 def test_manual_empty_model_response_retains_durable_request(monkeypatch):
-    save_setting('watchcraft_master_manual:1', {'requested_at': 1, 'completed_at': 0})
+    save_setting('watchcraft_master_manual:1', {'requested_at': time.time(), 'completed_at': 0})
     monkeypatch.setattr(ai, 'enabled', lambda: True)
     monkeypatch.setattr(judge, 'judge', lambda *a, **kw: {'judged': 0, 'stopped': ''})
     monkeypatch.setattr(judge, 'candidates', lambda *a, **kw: [object()])
@@ -459,3 +459,15 @@ def test_manual_empty_model_response_retains_durable_request(monkeypatch):
     run_pass()
     assert schedule._manual_pending(1)
     assert queue_row() is not None
+
+
+@pytest.mark.parametrize('stopped', ['model error', ''])
+def test_manual_rebuild_stops_waiting_for_the_model_after_a_while(monkeypatch, stopped):
+    # Image memes the model cannot see stay uncertain forever; the rebuild must not wait on them all day.
+    save_setting('watchcraft_master_manual:1', {'requested_at': time.time() - schedule.MANUAL_WAIT - 1, 'completed_at': 0})
+    monkeypatch.setattr(ai, 'enabled', lambda: True)
+    monkeypatch.setattr(judge, 'judge', lambda *a, **kw: {'judged': 0, 'stopped': stopped})
+    monkeypatch.setattr(judge, 'candidates', lambda *a, **kw: [object()])
+    schedule.mark(1)
+    run_pass()
+    assert not schedule._manual_pending(1)
