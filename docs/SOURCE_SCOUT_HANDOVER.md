@@ -49,6 +49,17 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — The Marquee gets voice search (`7e32ce2`, 2026-12-18)
+
+- Deployed `d06ac40..7e32ce2` (frontend only: `routes/jellyfin/+page.svelte`, two e2e specs, this doc; no schema
+  change; `android/` untouched since `android-v0.2.8` → no app release). The Marquee's search form gets the same
+  `VoiceSearch` mic as The Screen; the form is `data-nav-skip-initial` so a remote still lands on the library first.
+- svelte-check 0 errors, build ok, `test:e2e voice-search marquee` 19 passed. Prod files matched `d06ac40` by sha256
+  before the rsync.
+- Backup `20261218-marqueevoice-7e32ce2` (code only, `rollback.sh` → `release-d06ac40`). Image
+  `watchcraft:release-7e32ce2` built and import-checked; pin moved (`.bak` kept); four app services recreated healthy;
+  live `/jellyfin` shows the mic inside the search form, `/api/health` 200.
+
 ## Deployment record — Audit fixes: settings key leak, kid-safe body gap, judge prompt injection (`d06ac40`, 2026-12-18)
 
 - Deployed `ad9e693..d06ac40` (7 files: 3 backend + 3 tests + this doc; no schema change; `android/` untouched since
