@@ -1242,11 +1242,13 @@ ADMIN_ONLY_READ = ("notify", "llm", "search", "throttle", "stt", "moodboard_sour
 
 @router.get("/settings")
 def read_settings(request: Request, s: Session = Depends(get_session)):
-    st = _redact(settings_for(s, request))
+    st = settings_for(s, request)
     if not is_open() and getattr(request.state, "account_role", None) != "admin":
         import copy
         for k in ADMIN_ONLY_READ:
             st[k] = copy.deepcopy(DEFAULT_SETTINGS[k])
+    # Redact last: DEFAULT_SETTINGS is built from os.environ and can carry real keys (B-123).
+    st = _redact(st)
     st["cookies"] = {"present": COOKIES_PATH.exists()}
     return st
 

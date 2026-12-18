@@ -83,6 +83,24 @@ def test_child_sees_only_items_that_passed_the_kid_safe_check(client, family):
     assert client.post(f'/api/hub/items/{unsafe}/state', json={'saved': True}, headers=h(child)).status_code == 404
 
 
+def test_child_body_slice_matches_what_the_judge_reads(client, family):
+    """B-124: a child is served body[:kidsafe.BODY] (hub/api.py) while ai._data caps the judge's
+    copy at 3000 chars; the served slice must never exceed what the judge actually read."""
+    _, child = family
+    body = 'word ' * 2000  # 10 000 chars, nothing to escape
+    iid = find(child['id'], 'https://example.org/long-body', body=body)
+    stamp(iid, True)
+    r = client.get(f'/api/hub/items/{iid}', headers=h(child))
+    assert r.status_code == 200
+    served = r.json()['body']
+    with session() as s:
+        item = s.get(ContentItem, iid)
+        packed = ai._data([kidsafe._row(item)])
+    assert served == body[:kidsafe.BODY]
+    assert 0 < len(served) <= 3000
+    assert served in packed
+
+
 def test_stale_verdict_version_hides_items_again(client, family, monkeypatch):
     _, child = family
     iid = find(child['id'], 'https://example.org/old')

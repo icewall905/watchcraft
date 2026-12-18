@@ -228,6 +228,22 @@ def test_settings_split(app):
     assert user.get('/api/settings').json()['team']['max_parallel'] == 2
 
 
+def test_env_configured_keys_never_reach_non_admins(app, monkeypatch):
+    """B-123: DEFAULT_SETTINGS is built from os.environ, so the non-admin defaults replacement must
+    not undo _redact and hand raw env-configured keys to a non-admin account."""
+    from bt.api import core
+    monkeypatch.setitem(core.DEFAULT_SETTINGS['search'], 'brave_api_key', 'env-brave-secret')
+    monkeypatch.setitem(core.DEFAULT_SETTINGS['llm'], 'api_key', 'env-llm-secret')
+    admin, user = client(app), client(app)
+    bootstrap(admin)
+    register(user, invite(admin, 'anna'))
+    got = user.get('/api/settings')
+    assert got.status_code == 200
+    assert 'env-brave-secret' not in got.text and 'env-llm-secret' not in got.text
+    assert got.json()['search']['brave_api_key'] == '********'
+    assert got.json()['llm']['api_key'] == '********'
+
+
 def test_profiles_belong_to_the_account_and_pins_stay_optional(app):
     c = client(app)
     bootstrap(c)

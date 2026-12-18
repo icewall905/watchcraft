@@ -24,7 +24,7 @@ from .models import CapturedAsset, ContentItem, CuratorDiscovery, ItemState, Kid
 log = logging.getLogger(__name__)
 
 VERSION = 1
-BODY = 6000  # characters of body the judge reads; a child is shown no more than this
+BODY = 3000  # characters of body the judge reads (ai._data caps body at 3000); a child is shown no more than this
 BATCH = 8
 IMAGE_BATCH = 4
 IMAGE_LED = {'meme'}

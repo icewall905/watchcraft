@@ -184,6 +184,10 @@ def rejections_block(rejections: list[str]) -> str:
 def judge_messages(cat, video, lessons: list, trust: Optional[float], transcript_chars: int,
                    max_comments: int = 40, queue: Optional[list[str]] = None,
                    rejections: Optional[list[str]] = None, core: str = "") -> list[dict]:
+    # YouTube-sourced text (title, description, chapters, transcript, comments, queue titles) is
+    # untrusted: escape it and keep it inside <data> under the GUARD instruction, the same rule
+    # hub.ai applies to every fetched page (B-125).
+    from ..hub.ai import GUARD, _esc
     chapters = "; ".join(f"{_fmt_dur(c.get('start_time'))} {c.get('title', '')}" for c in (video.chapters or [])[:30])
     comments = []
     for c in (video.comments or [])[:max_comments]:
@@ -199,18 +203,22 @@ def judge_messages(cat, video, lessons: list, trust: Optional[float], transcript
     ]
     if video.tags:
         meta.append("Uploader tags: " + ", ".join(map(str, video.tags[:20])))
-    user = "\n\n".join([
-        category_block(cat) + f"\nAccept threshold: {cat.threshold}",
-        rejections_block(rejections or []),
-        queue_block(queue or []),
+    video_block = "\n\n".join([
         "VIDEO\n" + "\n".join(meta),
         "DESCRIPTION\n" + (_clip(video.description, 1500) or "(not available — missing evidence, not a fault)"),
         "CHAPTERS\n" + (chapters or "(none)"),
         "TRANSCRIPT\n" + (_clip(video.transcript, transcript_chars) or "(not available — missing evidence, not a fault)"),
         "TOP COMMENTS\n" + ("\n".join(comments) or "(not available — missing evidence, not a fault)"),
     ])
+    user = "\n\n".join([
+        category_block(cat) + f"\nAccept threshold: {cat.threshold}",
+        rejections_block(rejections or []),
+        "<data>\n" + _esc(queue_block(queue or [])) + "\n</data>",
+        "<data>\n" + _esc(video_block) + "\n</data>",
+    ])
     from .memory import apply
-    return apply([{"role": "system", "content": judge_system(cat)}, {"role": "user", "content": user}], core, lessons_block(lessons))
+    return apply([{"role": "system", "content": judge_system(cat) + "\n\n" + GUARD},
+                  {"role": "user", "content": user}], core, lessons_block(lessons))
 
 
 # ---------------------------------------------------------------- planner
@@ -359,11 +367,12 @@ Give each listed result a short reason (under 15 words). Output ONLY the JSON ob
 
 
 def screen_messages(cat, entries: list[dict]) -> list[dict]:
-    lines = [category_block(cat)]
-    lines.append("RESULTS")
-    lines += [f"{i}. {_clip(e.get('title') or '', 160)} | {e.get('channel_name') or '?'} | {_fmt_dur(e.get('duration_s'))}"
-              for i, e in enumerate(entries, 1)]
-    return [{"role": "system", "content": SCREEN_SYSTEM}, {"role": "user", "content": "\n".join(lines)}]
+    # Search-result titles and channel names come from YouTube: untrusted, escaped, inside <data> (B-125).
+    from ..hub.ai import GUARD, _esc
+    results = "\n".join(f"{i}. {_clip(e.get('title') or '', 160)} | {e.get('channel_name') or '?'} | {_fmt_dur(e.get('duration_s'))}"
+                        for i, e in enumerate(entries, 1))
+    user = category_block(cat) + "\nRESULTS\n<data>\n" + _esc(results) + "\n</data>"
+    return [{"role": "system", "content": SCREEN_SYSTEM + "\n\n" + GUARD}, {"role": "user", "content": user}]
 
 
 # ---------------------------------------------------------------- learner
