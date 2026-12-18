@@ -4,6 +4,7 @@
 	import { page } from '$app/state';
 	import { focusable } from '$lib/nav';
 	import Row from '$lib/components/Row.svelte';
+	import VoiceSearch from '$lib/components/VoiceSearch.svelte';
 	import { session } from '$lib/stores/session.svelte';
 	import Card from '$lib/jellyfin/Card.svelte';
 	import LinkForm from '$lib/jellyfin/LinkForm.svelte';
@@ -84,8 +85,9 @@
 	<header class="top">
 		<h1>The Marquee</h1>
 		{#if status?.linked}
-			<form class="search" onsubmit={search} role="search">
+			<form class="search" onsubmit={search} role="search" data-nav-skip-initial>
 				<input type="search" placeholder="Search movies and shows" aria-label="Search Jellyfin" bind:value={text} oninput={onInput} use:focusable={{ group: 'jf-top' }} />
+				<VoiceSearch group="jf-top" onresult={(said) => { text = said; setQuery(said, false); }} />
 			</form>
 			<span class="who small muted">{status.server_name || 'Jellyfin'} · {status.user_name}</span>
 		{/if}
@@ -154,8 +156,8 @@
 	.jf { padding-bottom: 3rem; }
 	.top { display: flex; flex-wrap: wrap; gap: 1rem; align-items: center; padding: 1rem var(--gutter) 0; }
 	.top h1 { margin: 0; font-family: var(--font-display); }
-	.search { flex: 1 1 16rem; max-width: 28rem; }
-	.search input { width: 100%; }
+	.search { flex: 1 1 16rem; max-width: 31rem; display: flex; gap: .5rem; align-items: center; }
+	.search input { flex: 1; min-width: 0; }
 	.empty { display: grid; gap: 1rem; padding: 2rem var(--gutter); max-width: 40rem; }
 	.err { color: var(--bad); padding: 0 var(--gutter); }
 	.pad { padding: 0 var(--gutter); }

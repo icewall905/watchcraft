@@ -80,6 +80,11 @@ test('opening The Marquee with a remote focuses the library, not the search box,
 	// Moving up onto the search box keeps the system keyboard down (OK opens the app's own keyboard).
 	await moveUntil(page, 'ArrowUp', /Search movies and shows/);
 	await expect(page.getByRole('searchbox', { name: 'Search Jellyfin' })).toHaveAttribute('inputmode', 'none');
+	// The voice search mic sits right of the box, as on The Screen.
+	await page.keyboard.press('ArrowRight');
+	await expectFocus(page, /Voice search/);
+	await page.keyboard.press('ArrowLeft');
+	await expectFocus(page, /Search movies and shows/);
 
 	// OK on the search box opens the app's keyboard; its OK runs the search (it used to do nothing).
 	let asked = '';

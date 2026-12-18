@@ -127,3 +127,20 @@ test('desktop search dialog transcribes a phrase into Find', async ({ page }) =>
 	await expect(page).toHaveURL(/\/find\?q=saved(\+|%20)knitting(\+|%20)patterns/);
 	await expect(page.getByRole('searchbox', { name: 'Search', exact: true })).toHaveValue('saved knitting patterns');
 });
+
+test('The Marquee: the mic beside its search box searches the library by voice', async ({ page }) => {
+	await page.route('**/api/speech/transcribe', route => route.fulfill({ json: { text: 'futurama' } }));
+	await page.route('**/api/jellyfin/status', r => r.fulfill({ json: { configured: true, allowed: true, linked: true, user_name: 'me', is_admin: false, server_name: 'Den', version: '10.10' } }));
+	await page.route('**/api/jellyfin/home', r => r.fulfill({ json: { resume: [], next_up: [], latest: [], views: [] } }));
+	await page.route('**/api/jellyfin/seerr/status', r => r.fulfill({ json: { configured: false, allowed: false } }));
+	let searched = '';
+	await page.route('**/api/jellyfin/search?*', r => { searched = new URL(r.request().url()).searchParams.get('q') ?? ''; return r.fulfill({ json: { items: [] } }); });
+	await page.goto('/jellyfin?mode=tv');
+	const mic = page.getByRole('search').getByRole('button', { name: 'Voice search', exact: true });
+	await mic.focus(); await page.keyboard.press('Enter');
+	await expect(page.getByRole('dialog', { name: 'Voice search' })).toBeVisible();
+	await expect(page).toHaveURL(/\/jellyfin\?.*q=futurama/, { timeout: 15000 });
+	await expect(page.getByRole('searchbox', { name: 'Search Jellyfin' })).toHaveValue('futurama');
+	await expect.poll(() => searched).toBe('futurama');
+	await expect.poll(() => tracksEnded(page)).toBe(true);
+});
