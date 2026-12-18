@@ -49,6 +49,28 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Audit fixes: settings key leak, kid-safe body gap, judge prompt injection (`d06ac40`, 2026-12-18)
+
+- Deployed `ad9e693..d06ac40` (7 files: 3 backend + 3 tests + this doc; no schema change; `android/` untouched since
+  `android-v0.2.8` → no app release). Three high-severity findings from the 2026-12-18 audit:
+  B-123 `GET /api/settings` redacted *before* replacing admin-only sections with `DEFAULT_SETTINGS` for non-admin
+  accounts, and those defaults are built from `os.environ` — env-configured keys (BT_LLM_API_KEY, WC_BRAVE_API_KEY,
+  WC_REDDIT_SECRET, …) reached any non-admin household account in cleartext. Now redacts last.
+  B-124 `kidsafe.BODY` 6000 → 3000, matching `ai._data`'s cap: children were served item-body chars 3000–6000 the
+  kid-safe judge never read (Common Room already used BODY_SEEN=3000).
+  B-125 the video agent's judge/screen prompts interpolated YouTube description, transcript, comments, result and
+  queue titles raw; the model's self-reported `kid_safe` boolean is the only gate for child-visible playlists. The
+  untrusted text is now escaped inside `<data>` under `hub.ai`'s GUARD instruction, like every fetched page.
+  Planner/learner prompts unchanged (follow-up T-229).
+- Regression tests for all three, each verified to fail on the old code; full suite 1753 passed with only the known
+  environmental ffmpeg failures and two order-dependent flakes that pass in isolation. Prod files matched `ad9e693`
+  by sha256 before the rsync (the handover doc was already at `1a037cd`) and matched `d06ac40` after it.
+- Backup `20261218-auditfixes-d06ac40` (code only, `rollback.sh` → `release-ad9e693`). Image
+  `watchcraft:release-d06ac40` built and import-checked (`kidsafe.BODY = 3000` inside); pin moved in
+  `watchcraft-image.override.yaml` (`.bak` kept); four app services recreated healthy, public `/api/health` 200,
+  `/api/health/frontpage` ok, no tracebacks in any app service log; running container confirmed to carry all three
+  fixes.
+
 ## Deployment record — Marquee films start without the caption probe (`ad9e693`, 2026-12-17)
 
 - Deployed `3640e67..ad9e693` (one frontend file; the Android and workflow commits in between do not reach prod).
