@@ -13,7 +13,7 @@ Listens on 127.0.0.1 only; answers only The Hub's origins (WC_MPV_ORIGINS) and p
 /api/jellyfin/xmedia/ links. Stdlib only. Installed as /home/console/bin/wc-mpv-bridge, started by bt-mode.
 
     GET  /hello   -> {"ok": true, "player": "mpv", "version": N}
-    POST /play    {url, title?, start_s?, aid?, sid?, sub_files?, framerate?}
+    POST /play    {url, title?, start_s?, aid?, sid?, sub_files?: [url | {url, title, lang, select}], framerate?}
     GET  /status  -> {state: idle|starting|playing|ended, position, duration, paused, title, error}
     POST /stop
 """
@@ -30,7 +30,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
-VERSION = 1
+VERSION = 2
 PORT = int(os.environ.get('WC_MPV_PORT', '47810'))
 ORIGINS = re.compile(os.environ.get(
     'WC_MPV_ORIGINS',
@@ -41,6 +41,10 @@ SOCK = os.path.join(RUN, 'wc-mpv.sock')
 HERE = os.path.dirname(os.path.realpath(__file__))
 INPUT_CONF = os.environ.get('WC_MPV_INPUT') or next(
     (p for p in (os.path.expanduser('~/.config/wc-mpv/input.conf'), os.path.join(HERE, 'wc-mpv-input.conf'))
+     if os.path.exists(p)), '')
+# Remote Back: closes an open uosc menu before it quits (see wc_mpv_remote.lua; mpv names its bindings after the file).
+REMOTE_SCRIPT = os.environ.get('WC_MPV_SCRIPT') or next(
+    (p for p in (os.path.expanduser('~/.config/wc-mpv/wc_mpv_remote.lua'), os.path.join(HERE, 'wc_mpv_remote.lua'))
      if os.path.exists(p)), '')
 LOG = os.path.expanduser('~/.local/share/wc-mpv.log')
 BROWSER_CLASS = os.environ.get('WC_MPV_BROWSER_CLASS', 'bt-app')
@@ -88,10 +92,17 @@ def ipc(*commands: list) -> list:
     return out
 
 
-def watch(p: subprocess.Popen) -> None:
-    """Follow one mpv run: refresh position while it plays, then mark it ended and give the browser back."""
+def watch(p: subprocess.Popen, named_subs: list[dict] | None = None) -> None:
+    """Follow one mpv run: refresh position while it plays, then mark it ended and give the browser back.
+
+    Jellyfin's own subtitle files are added once the film is loaded, so they carry their names in mpv's menus
+    (`--sub-file` would show them as "Stream.vtt")."""
+    pending = list(named_subs or [])
     while p.poll() is None:
         pos, dur, paused = ipc(['get_property', 'time-pos'], ['get_property', 'duration'], ['get_property', 'pause'])
+        if pending and pos is not None:
+            ipc(*[['sub-add', s['url'], 'select' if s['select'] else 'auto', s['title'], s['lang']] for s in pending])
+            pending = []
         with lock:
             if proc is p:
                 if pos is not None:
@@ -201,8 +212,11 @@ def play(body: dict, origin: str) -> dict:
     url = body.get('url')
     if not isinstance(url, str) or not url.startswith(prefix):
         raise ValueError('url must be this origin\'s /api/jellyfin/xmedia/ link')
-    subs = [s for s in body.get('sub_files') or [] if isinstance(s, str)]
-    if any(not s.startswith(prefix) for s in subs):
+    raw = body.get('sub_files') or []
+    subs = [s for s in raw if isinstance(s, str)]
+    named = [{'url': s.get('url'), 'title': str(s.get('title') or '')[:120], 'lang': str(s.get('lang') or '')[:16],
+              'select': bool(s.get('select'))} for s in raw if isinstance(s, dict)][:40]
+    if any(not isinstance(u, str) or not u.startswith(prefix) for u in subs + [s['url'] for s in named]):
         raise ValueError('subtitle links must be this origin\'s /api/jellyfin/xmedia/ links')
     title = str(body.get('title') or 'The Marquee')[:200]
     start = float(body.get('start_s') or 0)
@@ -217,9 +231,12 @@ def play(body: dict, origin: str) -> dict:
         '--audio-channels=7.1,5.1,stereo', '--cache=yes', '--demuxer-max-bytes=1GiB', '--demuxer-readahead-secs=60',
         '--x11-name=wc-mpv', f'--title={title}', f'--force-media-title={title}',
         f'--input-ipc-server={SOCK}', f'--log-file={LOG}', '--msg-level=all=warn',
+        '--osc=no', '--osd-bar=no',  # uosc (in ~/.config/mpv/scripts) draws the interface instead
     ]
     if INPUT_CONF:
         args.append(f'--input-conf={INPUT_CONF}')
+    if REMOTE_SCRIPT:
+        args.append(f'--script={REMOTE_SCRIPT}')
     if start > 1:
         args.append(f'--start={start:.1f}')
     aid, sid = body.get('aid'), body.get('sid')
@@ -239,7 +256,7 @@ def play(body: dict, origin: str) -> dict:
                                 stderr=subprocess.DEVNULL)
         p = proc
     log(f'playing "{title}" from {start:.0f}s')
-    threading.Thread(target=watch, args=(p,), daemon=True).start()
+    threading.Thread(target=watch, args=(p, named), daemon=True).start()
     return {'ok': True}
 
 

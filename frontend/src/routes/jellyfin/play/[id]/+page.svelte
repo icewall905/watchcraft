@@ -138,14 +138,17 @@
 		const inFile = r.subtitles.filter((t) => !t.external);
 		const sub = r.subtitles.find((t) => t.index === r.subtitle_index);
 		const aid = r.audio.findIndex((a) => a.index === r.audio_index) + 1;
-		const subFile = sub?.external && sub.url ? new URL(sub.url, location.origin).href : null;
-		const sid = !sub ? 'no' as const : subFile ? inFile.length + 1 : inFile.findIndex((t) => t.index === sub.index) + 1;
+		// Jellyfin's own subtitle files go in by name, so mpv's menus list them; the chosen one is selected there.
+		const subFiles = r.subtitles.filter((t) => t.external && t.url).map((t) => ({
+			url: new URL(t.url!, location.origin).href, title: t.label, lang: t.lang ?? '', select: t.index === sub?.index
+		}));
+		const sid = !sub || sub.external ? 'no' as const : inFile.findIndex((t) => t.index === sub.index) + 1;
 		const t = r.item.type === 'Episode' ? `${r.item.series_name} · S${r.item.season ?? '?'}E${r.item.episode ?? '?'} · ${r.item.name}` : r.item.name;
 		try {
 			await mpv.play({
 				url: new URL(r.url, location.origin).href, title: t, start_s: r.start_s, duration_s: r.duration_s,
 				aid: aid > 0 ? aid : undefined, sid: sid === 'no' || sid > 0 ? sid : undefined,
-				sub_files: subFile ? [subFile] : undefined, framerate: r.video?.framerate ?? null
+				sub_files: subFiles.length ? subFiles : undefined, framerate: r.video?.framerate ?? null
 			});
 		} catch (e) {
 			console.warn('mpv handoff failed, playing here', e);

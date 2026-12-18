@@ -1,0 +1,3 @@
+uosc 5.13.0 (https://github.com/tomasklaen/uosc, MIT), release uosc.zip sha256 4be9da3289285300fa374496c3f1bfd7bb20ac08e890d25bd5a06b28eebe4882.
+The bin/ helpers (ziggy: clipboard, subtitle download, self-update) are left out on purpose.
+Install: fonts/ and scripts/uosc/ into ~/.config/mpv/, uosc.conf into ~/.config/mpv/script-opts/.
