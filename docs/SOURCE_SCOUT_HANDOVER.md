@@ -49,6 +49,20 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Projector mpv gets uosc menus (`6ade830`, 2026-12-18)
+
+- Deployed `7e32ce2..6ade830` (play page sends every external Jellyfin subtitle as `{url,title,lang,select}` in
+  `sub_files`; `scripts/projector/` bridge v2, input.conf, remote Lua and vendored uosc 5.13.0; no schema change;
+  `android/` untouched since `android-v0.2.8` → no app release). The projector host copy of the bridge/uosc was
+  installed by hand under `console`; it loads at the next bt-mode start.
+- Prod files matched `8a042e4` by sha256 before the rsync; the 45 added files did not exist.
+- Backup `20261218-uosc-6ade830` (code only, `rollback.sh` → `release-7e32ce2`, also removes the added files). Image
+  `watchcraft:release-6ade830` built and import-checked; pin moved (`.bak` kept); four app services recreated healthy;
+  `/api/health` 200; served play bundle contains the named `sub_files`.
+- Pruned backups `20261217-hlsprobe-ad9e693`, `20261217-marquee-seerr-assets-011b731`, `20261217-mpv-3640e67` and
+  images `release-3640e67`, `release-011b731` (manifest in the backups dir). Kept image `release-ad9e693` as the
+  `auditfixes-d06ac40` rollback target.
+
 ## Deployment record — The Marquee gets voice search (`7e32ce2`, 2026-12-18)
 
 - Deployed `d06ac40..7e32ce2` (frontend only: `routes/jellyfin/+page.svelte`, two e2e specs, this doc; no schema
