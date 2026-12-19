@@ -1,0 +1,458 @@
+#!/usr/bin/python3
+"""hub-player: The Hub on the projector box, with films decoded by mpv under The Marquee's own player.
+
+One fullscreen window. mpv (libmpv, NVDEC) draws the film at the bottom; The Hub's page (Qt WebEngine) is drawn
+over it with a transparent background, so The Marquee keeps its own controls, menus and remote keys while the
+video is decoded on the GPU. Chromium cannot hardware-decode on this box (see wc-mpv-bridge), which is why the
+earlier setup handed films to a separate mpv window and lost the page.
+
+The page sees `window.wcNative` (bridge.js, injected only on The Hub's origins) and drives this player through a
+QWebChannel: load / setPaused / seek / setAudio / setSub / stop, plus a `state` signal (position, duration,
+paused, buffering, ended, error). Only this origin's expiring /api/jellyfin/xmedia/ links are played.
+
+Debian packages: python3-pyqt6 python3-pyqt6.qtwebengine python3-pyqt6.qtquick python3-mpv (libmpv2).
+Installed as /home/console/bin/hub-player (+ main.qml, bridge.js beside it), started by bt-mode.
+
+    hub-player [URL] [--class NAME]   default https://hub.tdgs.org/, window class hub-player
+    HUB_PLAYER_HWDEC / HUB_PLAYER_AO  override mpv's hwdec / ao (testing: HUB_PLAYER_AO=null)
+    HUB_PLAYER_WINDOWED=1     window instead of fullscreen (testing)
+"""
+from __future__ import annotations
+
+import ctypes
+import json
+import locale
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import urlsplit
+
+from PyQt6.QtCore import QByteArray, QObject, Qt, QTimer, QUrl, pyqtSignal, pyqtSlot
+from PyQt6.QtGui import QGuiApplication, QOpenGLContext
+from PyQt6.QtQml import QQmlApplicationEngine
+from PyQt6.QtQuick import QQuickWindow, QSGRendererInterface
+from PyQt6.QtWebChannel import QWebChannel
+from PyQt6.QtWebEngineQuick import QtWebEngineQuick
+
+import mpv
+
+VERSION = 1
+HERE = os.path.dirname(os.path.realpath(__file__))
+ARGS = sys.argv[1:]
+# --class NAME: the X window class and a word in the command line, so bt-mode and the other modes find and stop it.
+CLASS = ARGS[ARGS.index('--class') + 1] if '--class' in ARGS[:-1] else 'hub-player'
+START_URL = next((a for a in ARGS if '://' in a), 'https://hub.tdgs.org/')
+ORIGINS = re.compile(os.environ.get(
+    'WC_MPV_ORIGINS',
+    r'^(https://(hub|thehub|wc|watchcraft)\.(tdgs\.org|lan|nygaardboysen\.dk)|http://(10\.0\.10\.73|10\.0\.2\.16):6646)$'))
+LOG = os.path.expanduser('~/.local/share/hub-player-mpv.log')
+
+
+def log(msg: str) -> None:
+    print(time.strftime('[%H:%M:%S] ') + msg, flush=True)
+
+
+def origin_of(url: str) -> str:
+    u = urlsplit(url)
+    return f'{u.scheme}://{u.netloc}' if u.scheme and u.netloc else ''
+
+
+# ---------------------------------------------------------------- display rate (same rule as wc-mpv-bridge)
+
+def _xrandr_current() -> tuple[str, str, str] | None:
+    try:
+        out = subprocess.run(['xrandr', '--current'], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return None
+    output = None
+    for line in out.splitlines():
+        if ' connected' in line:
+            output = line.split()[0]
+        elif output and '*' in line:
+            mode, *rates = line.split()
+            rate = next((r.rstrip('*+') for r in rates if '*' in r), None)
+            return (output, mode, rate) if rate else None
+    return None
+
+
+def _has_rate(output: str, mode: str, rate: str) -> bool:
+    out = subprocess.run(['xrandr', '--current'], capture_output=True, text=True, timeout=5).stdout
+    on = False
+    for line in out.splitlines():
+        if not line.startswith(' '):
+            on = line.startswith(output + ' ')
+        elif on and line.split()[0] == mode:
+            return any(r.rstrip('*+').startswith(rate) for r in line.split()[1:])
+    return False
+
+
+class DisplayRate:
+    """PAL films (25/50 fps) judder at 60 Hz: switch to 50 Hz while they play. The projector offers no 24 Hz."""
+
+    def __init__(self) -> None:
+        self.restore: tuple[str, str, str] | None = None
+
+    def match(self, fps: float | None) -> None:
+        if not fps or not (24.9 <= fps <= 25.1 or 49.9 <= fps <= 50.1) or not shutil.which('xrandr'):
+            return
+        cur = _xrandr_current()
+        if not cur or cur[2].startswith('50') or not _has_rate(cur[0], cur[1], '50'):
+            return
+        if subprocess.run(['xrandr', '--output', cur[0], '--mode', cur[1], '--rate', '50'], timeout=10).returncode == 0:
+            self.restore = cur
+            log(f'display {cur[1]} {cur[2]} -> 50 Hz for a {fps:g} fps film')
+
+    def put_back(self) -> None:
+        if self.restore:
+            output, mode, rate = self.restore
+            self.restore = None
+            subprocess.run(['xrandr', '--output', output, '--mode', mode, '--rate', rate], timeout=10)
+            log(f'display back to {mode} {rate}')
+
+
+# ---------------------------------------------------------------- the player the page drives
+
+class Player(QObject):
+    state = pyqtSignal('QVariantMap')   # to the page, at most every 250 ms while something changes
+    activeChanged = pyqtSignal(bool)    # to QML: show the video layer
+    frameReady = pyqtSignal()           # mpv has a new frame (from mpv's thread; queued to the GUI thread)
+
+    def __init__(self, page_url) -> None:
+        super().__init__()
+        self._page_url = page_url  # () -> the page's current URL; only its origin's media links play
+        self.m = mpv.MPV(
+            vo='libmpv', hwdec=os.environ.get('HUB_PLAYER_HWDEC', 'nvdec,auto-safe'), idle='yes', keep_open='no', ytdl=False,
+            config=False, load_scripts=False, osc=False, input_default_bindings=False, input_vo_keyboard=False,
+            audio_channels='7.1,5.1,stereo', audio_client_name='The Hub',
+            cache='yes', demuxer_max_bytes='1GiB', demuxer_readahead_secs=60,
+            log_file=LOG, msg_level='all=warn', terminal=False,
+            **({'ao': os.environ['HUB_PLAYER_AO']} if os.environ.get('HUB_PLAYER_AO') else {}))
+        self._lock = threading.Lock()
+        self._st: dict = self._blank()
+        self._dirty = False
+        self._entry = None   # playlist entry id of the film the page asked for
+        self._subs: list[dict] = []
+        self.active = False  # read by VideoLayer on the render thread
+        self._ready = False  # VideoLayer has made libmpv's render context; a film may open
+        self._waiting: tuple | None = None
+        self.rate = DisplayRate()
+        for name in ('time-pos', 'duration', 'pause', 'paused-for-cache', 'seeking', 'hwdec-current',
+                     'video-format', 'video-params/w', 'video-params/h', 'container-fps', 'audio-codec-name',
+                     'audio-params/hr-channels'):
+            self.m.observe_property(name, self._on_prop)
+        self.m.register_event_callback(self._on_event)
+        timer = QTimer(self)
+        timer.timeout.connect(self._flush)
+        timer.start(250)
+
+    @staticmethod
+    def _blank() -> dict:
+        return {'active': False, 'position': 0.0, 'duration': 0.0, 'paused': False, 'buffering': False,
+                'ended': False, 'error': '', 'hwdec': '', 'video': '', 'audio': '', 'fps': 0.0}
+
+    # -- mpv thread
+    def _on_prop(self, name: str, value) -> None:
+        with self._lock:
+            st = self._st
+            if name == 'time-pos':
+                if value is not None:
+                    st['position'] = float(value)
+            elif name == 'duration':
+                if value:
+                    st['duration'] = float(value)
+            elif name == 'pause':
+                st['paused'] = bool(value)
+            elif name in ('paused-for-cache', 'seeking'):
+                st['_' + name] = bool(value)
+                st['buffering'] = bool(st.get('_paused-for-cache') or st.get('_seeking'))
+            elif name == 'hwdec-current':
+                st['hwdec'] = value or ''
+            elif name in ('video-format', 'video-params/w', 'video-params/h'):
+                st['_' + name] = value
+                w, h = st.get('_video-params/w'), st.get('_video-params/h')
+                st['video'] = ' · '.join(x for x in (st.get('_video-format') or '', f'{w}×{h}' if w and h else '') if x)
+            elif name == 'container-fps':
+                st['fps'] = float(value or 0)
+            elif name in ('audio-codec-name', 'audio-params/hr-channels'):
+                st['_' + name] = value
+                st['audio'] = ' · '.join(x for x in (st.get('_audio-codec-name') or '', st.get('_audio-params/hr-channels') or '') if x)
+            self._dirty = True
+
+    def _on_event(self, ev) -> None:
+        eid = ev.event_id.value
+        if eid == mpv.MpvEventID.START_FILE:
+            with self._lock:
+                if self._entry is None:
+                    self._entry = ev.data.playlist_entry_id
+        elif eid == mpv.MpvEventID.FILE_LOADED:
+            with self._lock:
+                subs, self._subs = self._subs, []
+            # Jellyfin's own subtitle files go in by name once the film is open; the page picks between them by URL.
+            for s in subs:
+                try:
+                    self.m.command('sub-add', s['url'], 'select' if s['select'] else 'auto', s['title'], s['lang'])
+                except Exception as e:  # noqa: BLE001 — one bad subtitle file must not stop the film
+                    log(f'sub-add failed: {e}')
+            self._set(active=True)
+        elif eid == mpv.MpvEventID.END_FILE:
+            d = ev.data
+            with self._lock:
+                mine = self._entry is not None and d.playlist_entry_id == self._entry
+            if not mine:
+                return
+            if d.reason == mpv.MpvEventEndFile.EOF:
+                self._set(active=False, ended=True)
+            elif d.reason == mpv.MpvEventEndFile.ERROR:
+                self._set(active=False, ended=True, error=f'mpv could not play this (error {d.error}).')
+            else:
+                self._set(active=False)
+            with self._lock:
+                self._entry = None
+            QTimer.singleShot(0, self.rate.put_back)
+
+    def _set(self, **kw) -> None:
+        with self._lock:
+            was = self._st['active']
+            self._st.update(kw)
+            self._dirty = True
+            now = self._st['active']
+        self.active = now
+        if now != was:
+            self.activeChanged.emit(now)
+
+    # -- GUI thread
+    def _flush(self) -> None:
+        with self._lock:
+            if not self._dirty:
+                return
+            self._dirty = False
+            out = {k: v for k, v in self._st.items() if not k.startswith('_')}
+        self.state.emit(out)
+
+    def _check(self, url) -> str:
+        """The page's origin, when it is The Hub's and `url` is that origin's expiring media link."""
+        origin = origin_of(self._page_url())
+        if not ORIGINS.match(origin):
+            raise ValueError('this page may not play here')
+        if not isinstance(url, str) or not url.startswith(origin + '/api/jellyfin/xmedia/'):
+            raise ValueError("links must be this origin's /api/jellyfin/xmedia/ links")
+        return origin
+
+    @pyqtSlot(result=int)
+    def version(self) -> int:
+        return VERSION
+
+    @pyqtSlot('QVariantMap', result='QVariantMap')
+    def load(self, o: dict) -> dict:
+        """{url, title?, start?, aid?, sid?: n | 'no', subs?: [{url, title, lang, select}], framerate?}"""
+        try:
+            url = o.get('url')
+            self._check(url)
+            subs = [{'url': s.get('url'), 'title': str(s.get('title') or '')[:120], 'lang': str(s.get('lang') or '')[:16],
+                     'select': bool(s.get('select'))} for s in (o.get('subs') or []) if isinstance(s, dict)][:40]
+            for s in subs:
+                self._check(s['url'])
+            start = float(o.get('start') or 0)
+            aid, sid = o.get('aid'), o.get('sid')
+            opts = {'start': f'{start:.1f}' if start > 1 else 'none', 'force-media-title': str(o.get('title') or '')[:200],
+                    'aid': str(int(aid)) if isinstance(aid, (int, float)) and aid > 0 else 'auto',
+                    'sid': 'no' if sid == 'no' else str(int(sid)) if isinstance(sid, (int, float)) and sid > 0 else 'auto'}
+            fps = o.get('framerate')
+            self.rate.match(float(fps) if isinstance(fps, (int, float)) else None)
+            with self._lock:
+                self._subs = subs
+                self._entry = None
+                keep = {k: self._st[k] for k in ('hwdec',)}
+                self._st = {**self._blank(), **keep, 'position': start, 'buffering': True}
+                self._dirty = True
+            if self._ready:
+                self.m.loadfile(url, 'replace', **opts)
+            else:  # the window has not drawn its first frame yet; libmpv's video output needs it
+                self._waiting = (url, opts)
+            log(f'playing "{opts["force-media-title"]}" from {start:.0f}s')
+            return {'ok': True}
+        except (ValueError, TypeError) as e:
+            return {'ok': False, 'error': str(e)}
+        except Exception as e:  # noqa: BLE001
+            log(f'load failed: {e}')
+            return {'ok': False, 'error': f'mpv: {e}'}
+
+    def render_ready(self) -> None:
+        """GUI thread, once: VideoLayer made the render context."""
+        self._ready = True
+        if self._waiting:
+            url, opts = self._waiting
+            self._waiting = None
+            self.m.loadfile(url, 'replace', **opts)
+
+    @pyqtSlot(bool)
+    def setPaused(self, paused: bool) -> None:
+        self.m.pause = bool(paused)
+
+    @pyqtSlot(float)
+    def seek(self, t: float) -> None:
+        try:
+            self.m.command('seek', max(0.0, float(t)), 'absolute+keyframes')
+        except Exception as e:  # noqa: BLE001 — seeking before the film is open
+            log(f'seek failed: {e}')
+
+    @pyqtSlot(int)
+    def setAudio(self, aid: int) -> None:
+        self.m.aid = int(aid) if aid > 0 else 'auto'
+
+    @pyqtSlot('QVariant')
+    def setSub(self, v) -> None:
+        """'no', mpv's in-file subtitle number, or the URL of a subtitle file the film was loaded with."""
+        if v == 'no' or v is None:
+            self.m.sid = 'no'
+        elif isinstance(v, (int, float)):
+            self.m.sid = int(v)
+        elif isinstance(v, str):
+            self._check(v)
+            for t in self.m.track_list or []:
+                if t.get('type') == 'sub' and t.get('external-filename') == v:
+                    self.m.sid = t['id']
+                    return
+            self.m.command('sub-add', v, 'select')
+
+    @pyqtSlot()
+    def stop(self) -> None:
+        self._waiting = None
+        self.m.command('stop')
+        self._set(active=False)
+        self.rate.put_back()
+
+    def shutdown(self) -> None:
+        try:
+            self.m.command('stop')
+        except Exception:  # noqa: BLE001
+            pass
+        self.rate.put_back()
+
+
+PLAYER: Player | None = None
+
+
+@mpv.MpvGlGetProcAddressFn
+def _gl_proc(_ctx, name):
+    c = QOpenGLContext.currentContext()
+    if not c:
+        return 0
+    p = c.getProcAddress(QByteArray(name))
+    return int(p) if p else 0
+
+
+class _GLReset:
+    """Puts back the GL state mpv's renderer assumes (Qt Quick leaves buffers, samplers and pixel-store state set)."""
+    UNPACK_BUFFER, PACK_BUFFER, ARRAY_BUFFER = 0x88EC, 0x88EB, 0x8892
+    UNPACK_ALIGNMENT, UNPACK_ROW_LENGTH, UNPACK_SKIP_ROWS, UNPACK_SKIP_PIXELS = 0x0CF5, 0x0CF2, 0x0CF3, 0x0CF4
+    CAPS = (0x0C11, 0x0BE2, 0x0B71, 0x0B90, 0x0B44, 0x8DB9)  # scissor, blend, depth, stencil, cull, framebuffer sRGB
+    TEXTURE0 = 0x84C0
+
+    def __init__(self, gl: QOpenGLContext) -> None:
+        def fn(name, *args):
+            addr = gl.getProcAddress(QByteArray(name.encode()))
+            return ctypes.CFUNCTYPE(None, *args)(int(addr)) if addr else None
+        u, i = ctypes.c_uint, ctypes.c_int
+        self.bind_buffer = fn('glBindBuffer', u, u)
+        self.pixel_store = fn('glPixelStorei', u, i)
+        self.bind_sampler = fn('glBindSampler', u, u)
+        self.use_program = fn('glUseProgram', u)
+        self.bind_vao = fn('glBindVertexArray', u)
+        self.active_texture = fn('glActiveTexture', u)
+        self.disable = fn('glDisable', u)
+
+    def __call__(self) -> None:
+        for target in (self.UNPACK_BUFFER, self.PACK_BUFFER, self.ARRAY_BUFFER):
+            self.bind_buffer(target, 0)
+        self.pixel_store(self.UNPACK_ALIGNMENT, 4)
+        for p in (self.UNPACK_ROW_LENGTH, self.UNPACK_SKIP_ROWS, self.UNPACK_SKIP_PIXELS):
+            self.pixel_store(p, 0)
+        if self.bind_sampler:
+            for unit in range(8):
+                self.bind_sampler(unit, 0)
+        self.use_program(0)
+        if self.bind_vao:
+            self.bind_vao(0)
+        self.active_texture(self.TEXTURE0)
+        for cap in self.CAPS:
+            self.disable(cap)
+
+
+class VideoLayer(QObject):
+    ready = pyqtSignal()
+
+    """mpv draws each frame straight into the window, under the page, on Qt Quick's render thread.
+
+    The scene graph clears the window, then emits beforeRenderPassRecording, then draws the page (transparent
+    where The Marquee shows the film) on top. The render context exists from the first frame: libmpv's video
+    output needs it before a film opens."""
+
+    def __init__(self, win: QQuickWindow, player: Player) -> None:
+        super().__init__()
+        self.win, self.player, self.ctx = win, player, None
+        win.beforeRenderPassRecording.connect(self._paint, Qt.ConnectionType.DirectConnection)
+        player.frameReady.connect(win.update)
+        player.activeChanged.connect(lambda _on: win.update())
+        self.ready.connect(player.render_ready)  # queued: emitted on the render thread
+
+    def _paint(self) -> None:
+        gl = QOpenGLContext.currentContext()
+        if gl is None:
+            return
+        if self.ctx is None:
+            self.reset = _GLReset(gl)
+            self.ctx = mpv.MpvRenderContext(self.player.m, 'opengl', opengl_init_params={'get_proc_address': _gl_proc})
+            self.ctx.update_cb = self.player.frameReady.emit
+            self.ready.emit()
+        if not self.player.active:
+            return
+        dpr = self.win.effectiveDevicePixelRatio()
+        self.win.beginExternalCommands()
+        self.reset()
+        self.ctx.render(flip_y=True, opengl_fbo={'w': round(self.win.width() * dpr), 'h': round(self.win.height() * dpr),
+                                                  'fbo': gl.defaultFramebufferObject()})
+        self.win.endExternalCommands()
+
+
+def main() -> None:
+    global PLAYER
+    QQuickWindow.setGraphicsApi(QSGRendererInterface.GraphicsApi.OpenGL)
+    QtWebEngineQuick.initialize()
+    app = QGuiApplication(sys.argv[:1] + ['-name', CLASS])
+    app.setApplicationName(CLASS)
+    app.setApplicationDisplayName('The Hub')
+    locale.setlocale(locale.LC_NUMERIC, 'C')  # libmpv needs it; Qt set it from the environment
+
+    engine = QQmlApplicationEngine()
+    web_url = {'url': START_URL}
+    PLAYER = Player(lambda: web_url['url'])
+    ctx = engine.rootContext()
+    ctx.setContextProperty('player', PLAYER)
+    ctx.setContextProperty('startUrl', QUrl(START_URL))
+    ctx.setContextProperty('fullscreen', os.environ.get('HUB_PLAYER_WINDOWED') != '1')
+    with open(os.path.join(HERE, 'bridge.js'), encoding='utf-8') as f:
+        ctx.setContextProperty('bridgeJs', f.read().replace('__HUB_ORIGINS__', json.dumps(ORIGINS.pattern)))
+    ctx.setContextProperty('hubOrigins', ORIGINS.pattern)
+    engine.load(QUrl.fromLocalFile(os.path.join(HERE, 'main.qml')))
+    if not engine.rootObjects():
+        sys.exit('main.qml did not load')
+    root = engine.rootObjects()[0]
+    web = root.findChild(QObject, 'web')
+    web.urlChanged.connect(lambda: web_url.update(url=web.property('url').toString()))
+    channel = root.findChild(QWebChannel, 'channel')
+    channel.registerObject('hubPlayer', PLAYER)
+    layer = VideoLayer(root, PLAYER)  # noqa: F841 — lives as long as the window
+    app.aboutToQuit.connect(PLAYER.shutdown)
+    log(f'hub-player {VERSION}: {START_URL}')
+    code = app.exec()
+    # Leave without tearing libmpv down under a live render context (it would wait on the render thread).
+    os._exit(code)
+
+
+if __name__ == '__main__':
+    main()

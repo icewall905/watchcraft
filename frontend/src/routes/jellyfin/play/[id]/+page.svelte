@@ -8,12 +8,14 @@
 	import { QUALITIES, deviceCaps, fmtTime, jellyfin, setCastGrant, type Play, type Playing } from '$lib/jellyfin/api';
 	import { playback } from '$lib/stores/playback.svelte';
 	import { externalCaps, externalWanted, mpv, type ExternalStatus } from '$lib/jellyfin/external';
+	import { nativePlayer, type NativeState } from '$lib/jellyfin/native';
 
 	const id = $derived(page.params.id ?? '');
 
 	/** Hand this title to another screen at the current position; this one pauses. */
 	function playOn() {
 		video?.pause();
+		if (native && !paused) togglePlay();
 		void playback.castJellyfin(id, current);
 	}
 
@@ -41,9 +43,21 @@
 	let ext = $state<ExternalStatus | null>(null);
 	let extTimer: ReturnType<typeof setInterval> | undefined;
 	let extReported = 0;
+	// Inside the projector app (lib/jellyfin/native.ts): mpv draws the film under this page, which keeps its controls.
+	const native = nativePlayer();
+	let nat = $state<NativeState | null>(null);
+	let natEnded = false;
+	let offNative: (() => void) | null = null;
 
 	async function teardown(position?: number) {
 		const s = info?.session;
+		if (native) {
+			clearInterval(progressTimer);
+			natEnded = true;
+			void native.stop();
+			if (s) void jellyfin.progress(s, position ?? current, true, 'stopped', true).catch(() => {});
+			return;
+		}
 		if (ext) {
 			clearInterval(extTimer);
 			if (ext.state !== 'ended') void mpv.stop();
@@ -110,6 +124,70 @@
 			if (mine === loadSeq) failed = (e as Error).message || 'Jellyfin could not start this.';
 		} finally {
 			if (mine === loadSeq) loading = false;
+		}
+	}
+
+	/** Play in the projector app's mpv, under this page. Audio and subtitles switch in mpv without a reload. */
+	async function loadNative(itemId: string, opts: { start?: number; audio?: number | null; subtitle?: number | null } = {}) {
+		if (!native) return;
+		const mine = ++loadSeq;
+		loading = true;
+		failed = '';
+		upNext = null;
+		clearInterval(nextTimer);
+		const startParam = page.url.searchParams.get('start');
+		try {
+			const r = await jellyfin.play(itemId, {
+				caps: externalCaps(), max_bitrate: QUALITIES[0].bitrate, external: true,
+				start_s: opts.start ?? (startParam != null ? Number(startParam) || 0 : undefined),
+				audio_index: opts.audio, subtitle_index: opts.subtitle
+			});
+			if (mine !== loadSeq) return;
+			info = r;
+			duration = r.duration_s;
+			current = r.start_s;
+			paused = false;
+			const sub = r.subtitles.find((t) => t.index === r.subtitle_index);
+			textIndex = sub ? sub.index : null;
+			const aid = r.audio.findIndex((a) => a.index === r.audio_index) + 1;
+			const subs = r.subtitles.filter((t) => t.external && t.url).map((t) => ({
+				url: new URL(t.url!, location.origin).href, title: t.label, lang: t.lang ?? '', select: t.index === sub?.index
+			}));
+			const sid = !sub || sub.external ? 'no' as const : nativeSid(sub.index);
+			natEnded = false;
+			const res = await native.load({
+				url: new URL(r.url, location.origin).href, title, start: r.start_s,
+				aid: aid > 0 ? aid : undefined, sid, subs, framerate: r.video?.framerate ?? null
+			});
+			if (mine !== loadSeq) return;
+			if (!res.ok) throw new Error(res.error || 'The player could not start this.');
+			clearInterval(progressTimer);
+			progressTimer = setInterval(report, 10_000);
+		} catch (e) {
+			if (mine === loadSeq) failed = (e as Error).message || 'Jellyfin could not start this.';
+		} finally {
+			if (mine === loadSeq) loading = false;
+		}
+	}
+
+	/** mpv numbers each kind of in-file track from 1 in file order, which is Jellyfin's order for in-file streams. */
+	function nativeSid(index: number): number | 'no' {
+		const n = (info?.subtitles.filter((t) => !t.external) ?? []).findIndex((t) => t.index === index) + 1;
+		return n > 0 ? n : 'no';
+	}
+
+	function onNativeState(st: NativeState) {
+		nat = st;
+		if (!info || natEnded) return;
+		if (st.active || st.position) current = st.position;
+		if (st.duration) duration = st.duration;
+		paused = st.paused;
+		buffering = st.buffering || (!st.active && !st.ended);
+		if (st.ended) {
+			natEnded = true;
+			buffering = false;
+			if (st.error) { failed = st.error; return; }
+			onEnded();
 		}
 	}
 
@@ -204,20 +282,38 @@
 
 	function report() {
 		if (ext) return; // pollExternal reports for mpv
+		if (native) { if (info) void jellyfin.progress(info.session, current, paused).catch(() => {}); return; }
 		if (info && video) void jellyfin.progress(info.session, video.currentTime, video.paused).catch(() => {});
 	}
 
 	async function reload(opts: { audio?: number | null; subtitle?: number | null }) {
-		const at = video?.currentTime ?? 0;
+		if (native && info && opts.audio != null && opts.subtitle === undefined) {
+			// mpv switches audio in the file it already has open.
+			const aid = info.audio.findIndex((a) => a.index === opts.audio) + 1;
+			if (aid > 0) void native.setAudio(aid);
+			info.audio_index = opts.audio;
+			menu = null;
+			return;
+		}
+		const at = native ? current : video?.currentTime ?? 0;
 		const audio = opts.audio !== undefined ? opts.audio : info?.audio_index;
 		const subtitle = opts.subtitle !== undefined ? opts.subtitle : info?.subtitle_index;
 		menu = null;
 		await teardown(at);
+		if (native) return void loadNative(id, { start: at, audio, subtitle });
 		await load(id, { start: at, audio, subtitle });
 	}
 
 	function pickSub(index: number) {
 		const s = info?.subtitles.find((x) => x.index === index);
+		if (native && info) {
+			// Every subtitle is already in mpv: in-file tracks by number, Jellyfin's files by their link.
+			void native.setSub(index === -1 || !s ? 'no' : s.external && s.url ? new URL(s.url, location.origin).href : nativeSid(index));
+			textIndex = index === -1 ? null : index;
+			info.subtitle_index = index;
+			menu = null;
+			return;
+		}
 		if (index === -1 || (s && s.url && !s.burned)) {
 			// Text subtitles switch on this device; a burned-in one was baked into the old stream.
 			const wasBurned = info?.subtitles.find((x) => x.index === info?.subtitle_index)?.burned;
@@ -237,16 +333,29 @@
 	}
 
 	function togglePlay() {
+		if (native) {
+			if (!info) return;
+			paused = !paused;
+			void native.pause(paused);
+			if (paused) report();
+			return poke();
+		}
 		if (!video) return;
 		if (video.paused) void video.play(); else video.pause();
 		poke();
 	}
 	function seekTo(t: number) {
+		if (native) {
+			if (!info) return;
+			current = Math.max(0, Math.min(t, (duration || 0) - 1));
+			void native.seek(current);
+			return poke();
+		}
 		if (!video) return;
 		video.currentTime = Math.max(0, Math.min(t, (duration || video.duration || 0) - 1));
 		poke();
 	}
-	const seekBy = (d: number) => seekTo((video?.currentTime ?? 0) + d);
+	const seekBy = (d: number) => seekTo((native ? current : video?.currentTime ?? 0) + d);
 
 	function poke() {
 		controls = true;
@@ -326,16 +435,21 @@
 
 	let offKeys: (() => void) | null = null;
 	const onHide = () => { if (document.visibilityState === 'hidden') report(); };
-	const onPageHide = () => { if (ext) return; if (info && video) void jellyfin.progress(info.session, video.currentTime, true, 'stopped', true).catch(() => {}); };
+	const onPageHide = () => { if (ext) return; if (info && (video || native)) void jellyfin.progress(info.session, native ? current : video?.currentTime ?? current, true, 'stopped', true).catch(() => {}); };
 	onMount(() => {
 		offKeys = nav.handleKeys(onKey);
+		if (native) {
+			offNative = native.onState(onNativeState);
+			document.documentElement.classList.add('wc-native-video');
+		}
 		document.addEventListener('visibilitychange', onHide);
 		window.addEventListener('pagehide', onPageHide);
 	});
 	$effect(() => {
 		const v = id;
-		if (v && video) untrack(() => {
+		if (v && (video || native)) untrack(() => {
 			void teardown().then(async () => {
+				if (native) return void loadNative(v);
 				if (externalWanted() && await loadExternal(v)) return;
 				await load(v);
 			});
@@ -345,6 +459,8 @@
 		loadSeq++;
 		clearInterval(extTimer);
 		offKeys?.();
+		offNative?.();
+		document.documentElement.classList.remove('wc-native-video');
 		clearTimeout(hideTimer);
 		clearInterval(nextTimer);
 		clearInterval(infoTimer);
@@ -363,7 +479,11 @@
 <svelte:head><title>{info?.item.name ?? 'Playing'} · The Marquee</title></svelte:head>
 
 <!-- svelte-ignore a11y_no_static_element_interactions -->
-<div class="player" class:hide={!controls && !menu && !paused} class:external={!!ext} onpointermove={poke}>
+<div class="player" class:hide={!controls && !menu && !paused} class:external={!!ext} class:native={!!native} onpointermove={poke}>
+	{#if native}
+		<!-- svelte-ignore a11y_click_events_have_key_events -->
+		<div class="native-surface" onclick={togglePlay}></div>
+	{:else}
 	<video
 		bind:this={video}
 		bind:paused
@@ -380,6 +500,7 @@
 			<track id="jf-sub-{s.index}" kind="subtitles" src={s.url} srclang={s.lang ?? undefined} label={s.label} onload={applyText} />
 		{/each}
 	</video>
+	{/if}
 
 	{#if loading || buffering}<div class="spin" aria-label="Loading"></div>{/if}
 
@@ -438,7 +559,7 @@
 			{#if info?.subtitles.length}
 				<button class="btn icon round" aria-label="Subtitles" use:focusable={{ group: 'jf-btns', scroll: 'none', onSelect: () => (menu = 'subs') }}><Icon name="cc" /></button>
 			{/if}
-			<button class="btn icon round" aria-label="Quality" use:focusable={{ group: 'jf-btns', scroll: 'none', onSelect: () => (menu = 'quality') }}><Icon name="quality" /></button>
+			{#if !native}<button class="btn icon round" aria-label="Quality" use:focusable={{ group: 'jf-btns', scroll: 'none', onSelect: () => (menu = 'quality') }}><Icon name="quality" /></button>{/if}
 			<button class="btn icon round" aria-label="Playback info" use:focusable={{ group: 'jf-btns', scroll: 'none', onSelect: () => (menu = 'info') }}><Icon name="info" /></button>
 			<button class="btn" use:focusable={{ group: 'jf-btns', scroll: 'none', onSelect: playOn }}>Play on…</button>
 		</div>
@@ -469,6 +590,11 @@
 				<h2>Playback</h2>
 				<dl>
 					<dt>Method</dt><dd>{methodLabel(serverInfo?.method ?? info.method)}</dd>
+					{#if native && nat}
+						<dt>Decoding</dt><dd>{nat.hwdec ? `Graphics card (${nat.hwdec})` : 'Processor'}</dd>
+						{#if nat.video}<dt>Video</dt><dd>{nat.video}{nat.fps ? ` · ${Math.round(nat.fps * 100) / 100} fps` : ''}</dd>{/if}
+						{#if nat.audio}<dt>Audio</dt><dd>{nat.audio}</dd>{/if}
+					{/if}
 					{#if serverInfo?.transcode}
 						{@const t = serverInfo.transcode}
 						<dt>Hardware</dt><dd>{t.video_direct ? 'Not needed (video copied)' : t.hardware ? t.hardware.toUpperCase() : 'None (software encoding)'}</dd>
@@ -491,6 +617,12 @@
 	.player { position: fixed; inset: 0; z-index: 50; background: #000; color: #fff; }
 	video { width: 100%; height: 100%; object-fit: contain; }
 	.player.hide { cursor: none; }
+	/* The projector app draws the film under the page: everything but the player is see-through and hidden. */
+	.player.native { background: transparent; }
+	.native-surface { position: absolute; inset: 0; }
+	:global(html.wc-native-video), :global(html.wc-native-video body) { background: transparent !important; }
+	:global(html.wc-native-video body) { visibility: hidden; }
+	:global(html.wc-native-video .player) { visibility: visible; }
 	.player.external video, .player.external .top, .player.external .bottom { display: none; }
 	.ext { position: absolute; inset: 0; display: grid; place-content: center; gap: 1rem; padding: 2rem; text-align: center; max-width: 48rem; margin: auto; }
 	.ext h1 { margin: 0; font-size: var(--fs-xl, 2rem); }
