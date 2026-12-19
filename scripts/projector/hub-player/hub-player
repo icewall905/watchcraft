@@ -248,7 +248,7 @@ class Player(QObject):
 
     @pyqtSlot('QVariantMap', result='QVariantMap')
     def load(self, o: dict) -> dict:
-        """{url, title?, start?, aid?, sid?: n | 'no', subs?: [{url, title, lang, select}], framerate?}"""
+        """{url, title?, start?, aid?, sid?: n | 'no', subs?: [{url, title, lang, select}], framerate?, lavf?}"""
         try:
             url = o.get('url')
             self._check(url)
@@ -261,6 +261,8 @@ class Player(QObject):
             opts = {'start': f'{start:.1f}' if start > 1 else 'none', 'force-media-title': str(o.get('title') or '')[:200],
                     'aid': str(int(aid)) if isinstance(aid, (int, float)) and aid > 0 else 'auto',
                     'sid': 'no' if sid == 'no' else str(int(sid)) if isinstance(sid, (int, float)) and sid > 0 else 'auto'}
+            if o.get('lavf') is True:  # stray one-frame video track: mpv's own Matroska reader scans ~200 MB first
+                opts['demuxer'] = 'lavf'
             fps = o.get('framerate')
             self.rate.match(float(fps) if isinstance(fps, (int, float)) else None)
             with self._lock:

@@ -436,6 +436,19 @@ def test_native_player_direct_plays_matroska_and_learns_the_frame_rate(fake):
         assert p['video'] == {'width': 1920, 'height': 1080, 'codec': 'hevc', 'framerate': 23.976025}
         info = next(x for x in fake.calls if x.url.path.endswith('/PlaybackInfo'))
         assert json.loads(info.content)['EnableDirectPlay'] is True
+        assert p['stray_video'] is False
+
+
+def test_direct_played_file_with_a_cover_video_track_is_flagged_for_ffmpegs_demuxer(fake, monkeypatch):
+    """Cover art muxed as a one-frame video track makes mpv's Matroska reader scan ~200 MB before starting."""
+    plain = FakeJellyfin.streams
+    monkeypatch.setattr(FakeJellyfin, 'streams', staticmethod(lambda: plain() + [
+        {'Index': 5, 'Type': 'Video', 'Codec': 'hevc', 'Profile': 'Rext', 'PixelFormat': 'gbrp'}]))
+    with TestClient(app) as c:
+        _setup(c)
+        p = c.post(f'/api/jellyfin/items/{MOVIE}/play', json={'caps': {'native': True}}).json()
+        assert p['method'] == 'DirectPlay' and p['stray_video'] is True
+        assert p['video']['codec'] == 'hevc' and p['video']['framerate'] == 23.976025  # the film, not the cover
 
 
 def test_players_last_resort_asks_for_mpegts_segments(fake):

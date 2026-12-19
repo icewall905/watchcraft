@@ -7,7 +7,7 @@ const KEY = 'wc.externalPlayer';
 const BASE = 'http://127.0.0.1:47810';
 
 export type ExternalStatus = { state: 'idle' | 'starting' | 'playing' | 'ended'; position: number; duration: number; paused: boolean; title: string; error: string };
-export type ExternalPlay = { url: string; title: string; start_s: number; duration_s: number; aid?: number; sid?: number | 'no'; sub_files?: (string | { url: string; title: string; lang: string; select: boolean })[]; framerate?: number | null };
+export type ExternalPlay = { url: string; title: string; start_s: number; duration_s: number; aid?: number; sid?: number | 'no'; sub_files?: (string | { url: string; title: string; lang: string; select: boolean })[]; framerate?: number | null; lavf?: boolean };
 
 /** Read ?player= from the address The Hub was opened with. */
 export function rememberPlayerChoice(url: URL) {

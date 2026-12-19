@@ -13,7 +13,7 @@ const play = {
 	audio: [track(1, 'English 5.1'), track(2, 'Danish stereo')],
 	subtitles: [track(3, 'English (in file)'), track(5, 'Danish (Jellyfin)', { external: true, url: media + 'da.vtt' })],
 	audio_index: 1, subtitle_index: 5, transcode_reasons: [],
-	item: { id: MOVIE, name: 'Quiet Film', type: 'Movie' }, next: null, video: { width: 3840, height: 2160, codec: 'hevc', framerate: 25 }
+	item: { id: MOVIE, name: 'Quiet Film', type: 'Movie' }, next: null, video: { width: 3840, height: 2160, codec: 'hevc', framerate: 25 }, stray_video: true
 };
 
 test('in the projector app The Marquee drives mpv under its own controls', async ({ page }) => {
@@ -44,7 +44,7 @@ test('in the projector app The Marquee drives mpv under its own controls', async
 	await expect.poll(async () => (await calls()).find((c) => c[0] === 'load')).toBeTruthy();
 	expect(asked).toMatchObject({ external: true });
 	const load = (await calls()).find((c) => c[0] === 'load')![1] as Record<string, unknown>;
-	expect(load).toMatchObject({ start: 30, aid: 1, sid: 'no', framerate: 25, title: 'Quiet Film' });
+	expect(load).toMatchObject({ start: 30, aid: 1, sid: 'no', framerate: 25, title: 'Quiet Film', lavf: true });
 	expect(load.url).toMatch(/\/api\/jellyfin\/xmedia\/signed\/film\.mkv$/);
 	expect(load.subs).toEqual([{ url: expect.stringMatching(/da\.vtt$/), title: 'Danish (Jellyfin)', lang: 'eng', select: true }]);
 

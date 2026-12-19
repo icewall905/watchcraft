@@ -245,6 +245,8 @@ def play(body: dict, origin: str) -> dict:
     if sid == 'no' or (isinstance(sid, int) and sid > 0):
         args.append(f'--sid={sid}')
     args += [f'--sub-file={s}' for s in subs]
+    if body.get('lavf') is True:  # stray one-frame video track: mpv's own Matroska reader scans ~200 MB first
+        args.append('--demuxer=lavf')
     args += ['--', url]
     fps = body.get('framerate')
     match_rate(float(fps) if isinstance(fps, (int, float)) else None)

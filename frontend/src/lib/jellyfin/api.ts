@@ -39,6 +39,7 @@ export type Play = {
 	session: string; method: 'DirectPlay' | 'DirectStream' | 'Transcode'; kind: 'file' | 'hls'; url: string; start_s: number; duration_s: number;
 	audio: Track[]; subtitles: Track[]; audio_index: number | null; subtitle_index: number | null; transcode_reasons: string[]; item: Item; next: Item | null;
 	video?: { width: number | null; height: number | null; codec: string | null; framerate: number | null } | null;
+	stray_video?: boolean;
 };
 export type Playing = {
 	method: string | null;

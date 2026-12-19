@@ -157,7 +157,7 @@
 			natEnded = false;
 			const res = await native.load({
 				url: new URL(r.url, location.origin).href, title, start: r.start_s,
-				aid: aid > 0 ? aid : undefined, sid, subs, framerate: r.video?.framerate ?? null
+				aid: aid > 0 ? aid : undefined, sid, subs, framerate: r.video?.framerate ?? null, lavf: !!r.stray_video
 			});
 			if (mine !== loadSeq) return;
 			if (!res.ok) throw new Error(res.error || 'The player could not start this.');
@@ -226,7 +226,7 @@
 			await mpv.play({
 				url: new URL(r.url, location.origin).href, title: t, start_s: r.start_s, duration_s: r.duration_s,
 				aid: aid > 0 ? aid : undefined, sid: sid === 'no' || sid > 0 ? sid : undefined,
-				sub_files: subFiles.length ? subFiles : undefined, framerate: r.video?.framerate ?? null
+				sub_files: subFiles.length ? subFiles : undefined, framerate: r.video?.framerate ?? null, lavf: !!r.stray_video
 			});
 		} catch (e) {
 			console.warn('mpv handoff failed, playing here', e);

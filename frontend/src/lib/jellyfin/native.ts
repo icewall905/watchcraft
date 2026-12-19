@@ -8,6 +8,8 @@ export type NativeState = {
 export type NativeLoad = {
 	url: string; title: string; start: number; aid?: number; sid?: number | 'no';
 	subs?: { url: string; title: string; lang: string; select: boolean }[]; framerate?: number | null;
+	/** Open with FFmpeg's demuxer (files with a stray one-frame video track). */
+	lavf?: boolean;
 };
 export type NativePlayer = {
 	version: number;

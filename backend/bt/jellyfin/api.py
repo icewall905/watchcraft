@@ -628,6 +628,10 @@ def play(item_id: str, body: PlayIn, pid: int = Depends(require_jellyfin)):
         'subtitle_index': body.subtitle_index if body.subtitle_index is not None else src.get('DefaultSubtitleStreamIndex', -1),
         'transcode_reasons': [r.strip() for r in reasons.split(',') if r.strip()],
         'video': _video_format(streams),
+        # A second video stream in a direct-played file is usually cover art encoded as a one-frame video track
+        # at the end of the file; mpv's Matroska reader then reads ~200 MB looking for its next frame before
+        # the film starts. The native players open such files with FFmpeg's demuxer instead.
+        'stray_video': method == 'DirectPlay' and sum(1 for s in streams if s.get('Type') == 'Video') > 1,
         'item': jf.item(raw, _image_url(pid)), 'next': _next_episode(link, pid, raw),
     }
 
