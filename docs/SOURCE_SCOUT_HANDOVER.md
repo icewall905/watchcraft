@@ -49,6 +49,18 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Marquee Rotten Tomatoes and IMDb scores (`11f589d`, 2026-12-19)
+
+- Deployed `827acb6..11f589d` (backend `jellyfin/seerr.py` + `jellyfin/api.py`, Marquee item/title pages, tests,
+  handover doc; no schema change; `android/` untouched → no app release).
+- Prod files matched `827acb6` by sha256 (the handover doc matched `4ec605a`) before the rsync, and `11f589d` after.
+  Backup `20261219-ratings-11f589d` (code only, `rollback.sh` → `release-827acb6`). Image `watchcraft:release-11f589d`
+  built and import-checked, served bundle contains the new Details labels; pin moved (`.bak` kept); four app services
+  recreated healthy; local and public `/api/health` 200, no tracebacks.
+- Live: `seerr.external_ratings` inside `wc-api` returned The Matrix (RT 83% Certified Fresh, audience 85%, IMDb 8.7)
+  and Game of Thrones (RT 89% / 85%, no IMDb: Seerr's TV endpoint has none).
+- Pruned backup `20261218-marqueevoice-7e32ce2` and image `release-d06ac40` (manifest in the backups dir).
+
 ## Deployment record — Projector Hub app: The Marquee's player over mpv (`827acb6`, 2026-12-19)
 
 - Deployed `6ade830..827acb6` (frontend play page + `lib/jellyfin/native.ts`, e2e spec, `scripts/projector/hub-player/`;
