@@ -49,6 +49,20 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — IMDb scores for shows from IMDb's dataset (`ab38feb`, 2026-12-19)
+
+- Deployed `f058843..ab38feb` (backend: new `jellyfin/imdb.py`, `seerr.py`, `api.py`, tests; no schema change;
+  `android/` untouched → no app release). New data file `data/imdb-ratings.sqlite3` (IMDb `title.ratings.tsv.gz`,
+  refreshed by `wc-api` at most daily in a background thread; `BT_IMDB=0` turns it off). Not in the daily backup's
+  DB copy and needs none: it is rebuilt from IMDb.
+- Prod files matched `f058843` by sha256 and `imdb.py` was absent before the rsync; `ab38feb` after. Backup
+  `20261219-imdbtv-ab38feb` (code only, `rollback.sh` → `release-11f589d`, also removes `imdb.py`). Image
+  `watchcraft:release-ab38feb` built and import-checked; pin moved (`.bak` kept); four app services recreated healthy;
+  local and public `/api/health` 200, no tracebacks.
+- Live: `imdb.refresh()` inside `wc-api` loaded 1,744,805 titles in 4.3 s (37 MB); Game of Thrones now gets IMDb 9.2
+  next to its RT 89% / 85%, Breaking Bad 9.5.
+- Pruned backup `20261218-uosc-6ade830` and image `release-7e32ce2` (manifest in the backups dir).
+
 ## Deployment record — Marquee Rotten Tomatoes and IMDb scores (`11f589d`, 2026-12-19)
 
 - Deployed `827acb6..11f589d` (backend `jellyfin/seerr.py` + `jellyfin/api.py`, Marquee item/title pages, tests,
