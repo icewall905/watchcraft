@@ -384,9 +384,13 @@ def _enrich_detail(link, raw, out):
                tmdb_id=_tmdb_id(raw))
 
 
-def _tmdb_id(raw) -> int | None:
+def _provider_id(raw, name: str) -> str:
     ids = {k.lower(): v for k, v in (raw.get('ProviderIds') or {}).items()}
-    v = str(ids.get('tmdb') or '')
+    return str(ids.get(name) or '').strip()
+
+
+def _tmdb_id(raw) -> int | None:
+    v = _provider_id(raw, 'tmdb')
     return int(v) if v.isdigit() else None
 
 
@@ -400,7 +404,8 @@ def detail(item_id: str, pid: int = Depends(require_jellyfin)):
     if raw.get('Type') in ('Movie', 'Series', 'Episode'):
         _enrich_detail(link, raw, out)
     if raw.get('Type') in ('Movie', 'Series'):
-        out['external_ratings'] = seerr.external_ratings('movie' if raw['Type'] == 'Movie' else 'tv', out.get('tmdb_id'))
+        out['external_ratings'] = seerr.external_ratings('movie' if raw['Type'] == 'Movie' else 'tv', out.get('tmdb_id'),
+                                                         _provider_id(raw, 'imdb'))
     if raw.get('Type') == 'Movie':
         out['trailer'] = _movie_trailer(link, pid, item_id, raw)
         if out['trailer'] and 'video_id' in out['trailer']:

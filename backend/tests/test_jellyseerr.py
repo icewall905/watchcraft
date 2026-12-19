@@ -3,6 +3,7 @@ import tempfile
 
 os.environ.setdefault('BT_DATA_DIR', tempfile.mkdtemp(prefix='bt-seerr-test-'))
 
+import gzip
 import json
 
 import httpx
@@ -11,7 +12,7 @@ from fastapi.testclient import TestClient
 from sqlmodel import select
 
 from bt.db import drop_kv, init_db, session
-from bt.jellyfin import seerr
+from bt.jellyfin import imdb, seerr
 from bt.jellyfin.models import JellyfinLink
 from bt.main import app
 
@@ -63,7 +64,7 @@ class FakeSeerr:
                 'relatedVideos': [{'site': 'YouTube', 'type': 'Trailer', 'key': 'vKQi3bBA1y8'}],
                 'releases': {'results': [{'iso_3166_1': 'US', 'release_dates': [{'certification': 'R'}]}]}})
         if p == '/tv/1399':
-            return httpx.Response(200, json={'id': 1399, 'name': 'Game of Thrones', 'seasons': [
+            return httpx.Response(200, json={'id': 1399, 'name': 'Game of Thrones', 'externalIds': {'imdbId': 'tt0944947'}, 'seasons': [
                 {'seasonNumber': 0, 'name': 'Specials'}, {'seasonNumber': 1, 'episodeCount': 10}],
                 'mediaInfo': {'status': 4, 'seasons': [{'seasonNumber': 1, 'status': 5}]}})
         if p == '/person/6384':
@@ -205,6 +206,114 @@ def test_library_detail_gets_ratings_by_tmdb_id(fake, monkeypatch):
             d = c.get(f'/api/jellyfin/items/{MOVIE}').json()
             assert d['tmdb_id'] == 603 and d['external_ratings'] == MATRIX_RATINGS and d['critic_rating'] == 82
             assert 'external_ratings' not in c.get(f'/api/jellyfin/items/{EP1}').json()
+    finally:
+        jf._aclients.clear()
+        drop_kv(jf.CONFIG_KEY)
+
+
+# ---------------------------------------------------------------- IMDb dataset (bt/jellyfin/imdb.py)
+
+DATASET = ('tconst\taverageRating\tnumVotes\n'
+           'tt0944947\t9.2\t2400000\n'
+           'tt0133093\t8.7\t2200000\n'
+           'tt0000001\tnope\t5\n'
+           'junk line\n')
+
+
+class FakeImdb:
+    def __init__(self):
+        self.calls = 0
+        self.body = DATASET
+        self.status = 200
+
+    def __call__(self, req: httpx.Request) -> httpx.Response:
+        assert str(req.url) == imdb.URL
+        self.calls += 1
+        return httpx.Response(self.status, content=gzip.compress(self.body.encode()))
+
+
+@pytest.fixture
+def imdb_fake(monkeypatch):
+    f = FakeImdb()
+    monkeypatch.setenv('BT_IMDB', '1')
+    monkeypatch.setattr(imdb, 'transport', httpx.MockTransport(f))
+    monkeypatch.setattr(imdb, 'MIN_ROWS', 2)
+    monkeypatch.setattr(imdb, '_failed_at', 0.0)
+    imdb.path().unlink(missing_ok=True)
+    yield f
+    if imdb._worker:
+        imdb._worker.join(5)
+    imdb.path().unlink(missing_ok=True)
+
+
+def _wait_for_imdb():
+    assert imdb._worker is not None
+    imdb._worker.join(5)
+    assert not imdb._worker.is_alive()
+
+
+def test_imdb_dataset_downloads_in_the_background_and_answers_by_id(imdb_fake):
+    assert imdb.rating('tt0944947') is None  # first ask starts the download, never waits for it
+    _wait_for_imdb()
+    assert imdb.rating('tt0944947') == 9.2 and imdb.rating(' tt0133093 ') == 8.7
+    assert imdb.rating('tt0000001') is None and imdb.rating('nm0000206') is None and imdb.rating(None) is None
+    imdb.rating('tt0944947')
+    assert imdb_fake.calls == 1  # a fresh table is not downloaded again
+
+
+def test_imdb_bad_download_keeps_the_old_table_and_waits_before_retrying(imdb_fake):
+    assert imdb.refresh() == 2
+    imdb_fake.body = 'tconst\taverageRating\tnumVotes\n'
+    with pytest.raises(ValueError):
+        imdb.refresh()  # truncated: the old table stays
+    assert imdb.rating('tt0944947') == 9.2 and not imdb.path().with_suffix('.tmp').exists()
+
+    imdb.path().unlink()
+    imdb_fake.status = 503
+    assert imdb.rating('tt0944947') is None
+    _wait_for_imdb()
+    calls = imdb_fake.calls
+    assert imdb.rating('tt0944947') is None and imdb._worker is not None and not imdb._worker.is_alive()
+    assert imdb_fake.calls == calls  # failed a moment ago: no new download yet
+
+
+def test_imdb_is_off_by_switch(imdb_fake, monkeypatch):
+    monkeypatch.setenv('BT_IMDB', '0')
+    imdb.refresh()
+    assert imdb.rating('tt0944947') is None
+
+
+def test_shows_get_their_imdb_score_from_the_dataset(fake, imdb_fake):
+    imdb.refresh()
+    with TestClient(app) as c:
+        c.put('/api/jellyfin/seerr/config', json={'url': 'seerr.lan:5055', 'api_key': KEY})
+        tv = c.get('/api/jellyfin/seerr/title/tv/1399').json()['external_ratings']
+        assert tv['rt_critics'] == 89 and tv['imdb'] == 9.2 and tv['imdb_url'] == 'https://www.imdb.com/title/tt0944947/'
+        # Seerr's own IMDb score for a film wins over the dataset's.
+        assert c.get('/api/jellyfin/seerr/title/movie/603').json()['external_ratings'] == MATRIX_RATINGS
+    assert seerr.external_ratings('tv', 1399, 'tt0944947')['imdb'] == 9.2
+    assert seerr.external_ratings('tv', 1399, 'tt9999999')['imdb'] is None
+
+
+def test_library_title_gets_imdb_without_seerr(fake, imdb_fake, monkeypatch):
+    from bt.jellyfin import client as jf
+    from test_jellyfin import FakeJellyfin, MOVIE, StreamingMock, _setup
+    imdb.refresh()
+    movie = FakeJellyfin.movie
+    monkeypatch.setattr(FakeJellyfin, 'movie', staticmethod(
+        lambda *a, **k: {**movie(*a, **k), 'ProviderIds': {'Tmdb': '603', 'Imdb': 'tt0133093'}}))
+    jfake = FakeJellyfin()
+    monkeypatch.setattr(jf, 'transport', httpx.MockTransport(jfake))
+    monkeypatch.setattr(jf, 'async_transport', StreamingMock(jfake))
+    jf._aclients.clear()
+    drop_kv(jf.CONFIG_KEY)
+    try:
+        with TestClient(app) as c:
+            _setup(c)
+            d = c.get(f'/api/jellyfin/items/{MOVIE}').json()
+            assert d['external_ratings'] == {**{k: None for k in MATRIX_RATINGS}, 'imdb': 8.7,
+                                             'imdb_url': 'https://www.imdb.com/title/tt0133093/'}
+            assert fake.calls == []  # Seerr is not set up and was never asked
     finally:
         jf._aclients.clear()
         drop_kv(jf.CONFIG_KEY)

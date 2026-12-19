@@ -59,6 +59,7 @@ def _no_trailer_downloads(monkeypatch):
     """A film page queues its YouTube trailer in the background: real network work that no unit
     test should start. Trailer tests switch it back on and stub the download."""
     monkeypatch.setenv('BT_TRAILERS', '0')
+    monkeypatch.setenv('BT_IMDB', '0')  # no IMDb dataset downloads either (bt/jellyfin/imdb.py)
 
 
 @pytest.fixture(autouse=True)

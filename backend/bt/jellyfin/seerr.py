@@ -20,6 +20,7 @@ from pydantic import BaseModel, Field
 from ..access import hub_allowed, profile_id, require_admin
 from ..db import get_kv, save_setting, session
 from . import client as jf
+from . import imdb
 from . import trailer as trailer_cache
 from .models import JellyfinLink
 
@@ -295,7 +296,26 @@ def _parse_ratings(r) -> dict | None:
     return out if out['rt_critics'] is not None or out['rt_audience'] is not None or out['imdb'] is not None else None
 
 
-def external_ratings(media_type: str, tmdb_id: int | None) -> dict | None:
+_NO_RATINGS = {'rt_critics': None, 'rt_critics_label': None, 'rt_audience': None, 'rt_audience_label': None,
+               'rt_url': None, 'imdb': None, 'imdb_url': None}
+
+
+def external_ratings(media_type: str, tmdb_id: int | None, imdb_id: str | None = None) -> dict | None:
+    """Rotten Tomatoes and IMDb scores. None when nothing is known.
+
+    Jellyseerr gives RT for both and IMDb for films; IMDb's own dataset (imdb.py) fills in the IMDb score for
+    shows and for films Seerr has none for. Works without Seerr too (IMDb only).
+    """
+    out = _seerr_ratings(media_type, tmdb_id)
+    imdb_id = (imdb_id or '').strip()
+    if (out is None or out['imdb'] is None) and media_type in ('movie', 'tv'):
+        score = imdb.rating(imdb_id)
+        if score is not None:
+            out = {**(out or _NO_RATINGS), 'imdb': score, 'imdb_url': f'https://www.imdb.com/title/{imdb_id}/'}
+    return out
+
+
+def _seerr_ratings(media_type: str, tmdb_id: int | None) -> dict | None:
     """Rotten Tomatoes and IMDb scores through Jellyseerr, cached for hours. None when unknown or Seerr is down."""
     if media_type not in ('movie', 'tv') or not tmdb_id or not configured():
         return None
@@ -348,8 +368,8 @@ def title_detail(media_type: Literal['movie', 'tv'], tmdb_id: int, pid: int = De
         crew=_crew(r.get('credits')) + ([{'role': 'Created by', 'names': ', '.join(c['name'] for c in r['createdBy'] if c.get('name'))}]
                                        if r.get('createdBy') else []),
         seasons=seasons, trailer_key=_trailer(rel), original_title=r.get('originalTitle') or r.get('originalName'),
-        imdb_id=(r.get('externalIds') or {}).get('imdbId') or r.get('imdbId'),
-        external_ratings=external_ratings(media_type, tmdb_id))
+        imdb_id=(r.get('externalIds') or {}).get('imdbId') or r.get('imdbId'))
+    out['external_ratings'] = external_ratings(media_type, tmdb_id, out['imdb_id'])
     if out['trailer_key']:
         # Like a library film: opening the page fetches the trailer, so Play Trailer plays a local file.
         trailer_cache.ensure(out['trailer_key'])
