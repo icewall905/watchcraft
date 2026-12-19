@@ -269,6 +269,9 @@ class Player(QObject):
                 keep = {k: self._st[k] for k in ('hwdec',)}
                 self._st = {**self._blank(), **keep, 'position': start, 'buffering': True}
                 self._dirty = True
+            # mpv keeps `pause` across loadfile: a film paused before a reload would open frozen at its start
+            # while the page shows it playing.
+            self.m.pause = False
             if self._ready:
                 self.m.loadfile(url, 'replace', **opts)
             else:  # the window has not drawn its first frame yet; libmpv's video output needs it
