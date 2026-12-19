@@ -49,6 +49,21 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — The Marquee in Danish for Danish profiles (`5d12884`, 2026-12-19)
+
+- Deployed `c28f994..5d12884` (backend: new `jellyfin/locale.py`, `client.py`, `seerr.py`, `api.py`; frontend: new
+  `lib/locale.svelte.ts`, Marquee item/title/person pages, Settings → Appearance; tests; no schema change;
+  `android/` untouched → no app release). Per-profile choice `prefs.locale = 'da-DK'`; other profiles unchanged.
+- Age ratings for Danish profiles: Medierådet (A/7/11/15) when Jellyfin or TMDB has a Danish one, otherwise an
+  estimate from the rating's minimum age, rounded **up** to the next Danish step and shown as `≈ N`.
+- Prod files matched `c28f994` by sha256 and the four new files were absent before the rsync; `5d12884` after.
+  Backup `20261219-danish-5d12884` (code only, `rollback.sh` → `release-ab38feb`, also removes the new files). Image
+  `watchcraft:release-5d12884` built and import-checked; pin moved (`.bak` kept); four app services recreated healthy;
+  local and public `/api/health` 200, no tracebacks.
+- Live through Jellyseerr: *Turning Red* (508947) with `language=da` → title *Rød*, Danish overview, genres
+  Animation/Familie/Komedie, Danish certification 7.
+- Pruned backup `20261219-hubplayer-827acb6` and image `release-6ade830` (manifest in the backups dir).
+
 ## Deployment record — IMDb scores for shows from IMDb's dataset (`ab38feb`, 2026-12-19)
 
 - Deployed `f058843..ab38feb` (backend: new `jellyfin/imdb.py`, `seerr.py`, `api.py`, tests; no schema change;
