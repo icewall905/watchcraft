@@ -49,6 +49,21 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Projector Hub app: The Marquee's player over mpv (`827acb6`, 2026-12-19)
+
+- Deployed `6ade830..827acb6` (frontend play page + `lib/jellyfin/native.ts`, e2e spec, `scripts/projector/hub-player/`;
+  no schema change; `android/` untouched → no app release). Pages without `window.wcNative` are unchanged.
+- Projector box: Debian packages `python3-pyqt6 python3-pyqt6.qtwebengine python3-pyqt6.qtquick python3-mpv`
+  installed; app in `~console/.local/lib/hub-player/` (symlink `~console/bin/hub-player`); `bt-mode` starts it with
+  `--class bt-app` instead of Chromium (backup `bt-mode.bak.20261219-hub-player`, `BT_PLAYER=chromium` falls back).
+  Tested on the real NVIDIA display with a local test page: `hwdec=nvdec`, video under a translucent page element,
+  named Jellyfin subtitle, page-driven load/seek/pause/sub switch, foreign media links refused, remote keys reach
+  the page (`BrowserBack`, Escape, Backspace, Space); hub.tdgs.org loads its sign-in page in the app.
+- Prod file matched `699f1e7` by sha256 before the rsync. Backup `20261219-hubplayer-827acb6` (code only,
+  `rollback.sh` → `release-6ade830`). Image `watchcraft:release-827acb6` built and import-checked; pin moved (`.bak`
+  kept); four app services recreated healthy; `/api/health` 200; served play bundle contains `wcNative`.
+- Pruned backup `20261218-auditfixes-d06ac40` and image `release-ad9e693` (manifest in the backups dir).
+
 ## Deployment record — Projector mpv gets uosc menus (`6ade830`, 2026-12-18)
 
 - Deployed `7e32ce2..6ade830` (play page sends every external Jellyfin subtitle as `{url,title,lang,select}` in
