@@ -49,6 +49,20 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Projector app: a reloaded film no longer opens paused (`e546488`, 2026-12-19)
+
+- Deployed `be2ecd0..e546488` (`scripts/projector/hub-player/hub-player` only; no image rebuild, no service
+  restart, `android/` untouched → no app release). mpv keeps `pause` across `loadfile`, so a film paused before a
+  reload opened frozen at 0:00 while the page showed it playing (seen on *Michael McIntyre: Showman*); `load()` now
+  clears `pause` first.
+- Prod and projector copies matched `be2ecd0` by sha256 before the copy; `e546488` after
+  (`/root/compose/watchcraft/scripts/projector/…` and `~console/.local/lib/hub-player/hub-player`). Backup
+  `20261219-pauseclear-e546488` (both files + `DEPLOYED_COMMIT`, `rollback.sh` restores them; restart hub-player).
+  `DEPLOYED_COMMIT` = `e546488`; running image stays `release-5d12884`.
+- hub-player restarted as `console` with its X session environment; window "The Hub" up, page traffic in the API log.
+  Playback on the projector not yet exercised.
+- Pruned backup `20261219-ratings-11f589d` and image `release-827acb6` (manifest in the backups dir).
+
 ## Deployment record — The Marquee in Danish for Danish profiles (`5d12884`, 2026-12-19)
 
 - Deployed `c28f994..5d12884` (backend: new `jellyfin/locale.py`, `client.py`, `seerr.py`, `api.py`; frontend: new
