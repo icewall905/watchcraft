@@ -7,6 +7,7 @@
 	import TrailerPlayer from '$lib/jellyfin/TrailerPlayer.svelte';
 	import { fmtRuntime, fmtTime, img, jellyfin, peek, ratingBadges, ratingFacts, remember, subtitleLine, type Item } from '$lib/jellyfin/api';
 	import { fadein } from '$lib/jellyfin/fadein';
+	import { fmtDay, ratingDetail, ratingText } from '$lib/locale.svelte';
 	import { playback } from '$lib/stores/playback.svelte';
 	import { session } from '$lib/stores/session.svelte';
 
@@ -61,13 +62,14 @@
 		return Array.from(groups, ([role, names]) => ({ role, names: [...names].join(', ') }));
 	});
 	const metadata = $derived(it ? [
-		{ label: 'Age rating', value: it.official_rating && (it.rating_from_series ? `${it.official_rating} (series rating)` : it.official_rating) },
-		{ label: it.type === 'Episode' ? 'First aired' : 'Release date', value: it.premiere },
+		{ label: 'Age rating', value: ratingDetail(it.official_rating, it.dk_rating) && (it.rating_from_series ? `${ratingDetail(it.official_rating, it.dk_rating)} (series rating)` : ratingDetail(it.official_rating, it.dk_rating)) },
+		{ label: it.type === 'Episode' ? 'First aired' : 'Release date', value: fmtDay(it.premiere) },
 		{ label: 'Runtime', value: fmtRuntime(it.runtime_s) },
 		{ label: 'Genres', value: it.genres.join(', ') },
 		{ label: 'Studios', value: it.studios?.join(', ') },
 		{ label: 'Production locations', value: it.countries?.join(', ') },
 		{ label: 'Original title', value: it.original_title !== it.name ? it.original_title : null },
+		{ label: 'Library title', value: it.library_name && it.library_name !== it.name && it.library_name !== it.original_title ? it.library_name : null },
 		{ label: 'Critics’ score', value: it.critic_rating != null ? `${it.critic_rating}%` : null },
 		{ label: 'Community rating', value: it.community_rating != null ? `${it.community_rating.toFixed(1)} / 10` : null },
 		...ratingFacts(it.external_ratings),
@@ -110,7 +112,7 @@
 				<h1>{it.name}</h1>
 				<p class="facts small">
 					{subtitleLine(it)}
-					{#if it.official_rating} · <span class="rating">{it.official_rating}</span>{/if}
+					{#if ratingText(it.official_rating, it.dk_rating)} · <span class="rating" title={ratingDetail(it.official_rating, it.dk_rating)}>{ratingText(it.official_rating, it.dk_rating)}</span>{/if}
 					{#if it.community_rating != null} · ★ {it.community_rating.toFixed(1)}{/if}
 					{#each ratingBadges(it.external_ratings) as score}{' · '}<span class="ext-score">{score}</span>{/each}
 				</p>
@@ -158,7 +160,7 @@
 							</span>
 							<span class="txt">
 								<strong>{ep.episode != null ? `${ep.episode}. ` : ''}{ep.name}{ep.played ? ' ✓' : ''}</strong>
-								<span class="small muted">{[ep.premiere, fmtRuntime(ep.runtime_s), ep.official_rating].filter(Boolean).join(' · ')}</span>
+								<span class="small muted">{[fmtDay(ep.premiere), fmtRuntime(ep.runtime_s), ratingText(ep.official_rating, ep.dk_rating)].filter(Boolean).join(' · ')}</span>
 								{#if ep.overview}<span class="small clamp">{ep.overview}</span>{/if}
 							</span>
 						</button>

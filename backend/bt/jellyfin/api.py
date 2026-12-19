@@ -24,6 +24,7 @@ from ..models import Profile
 from . import cast
 from . import client as jf
 from . import seerr
+from . import locale as loc
 from . import trailer as trailer_cache
 from .models import JellyfinLink
 
@@ -373,7 +374,8 @@ def _enrich_detail(link, raw, out):
         except HTTPException:
             series = {}
         if not out['official_rating'] and series.get('OfficialRating'):
-            out.update(official_rating=series['OfficialRating'], rating_from_series=True)
+            out.update(official_rating=series['OfficialRating'], dk_rating=loc.dk_rating(series['OfficialRating']),
+                       rating_from_series=True)
         if not out['genres']:
             out['genres'] = series.get('Genres') or []
         if not studios:
@@ -394,6 +396,41 @@ def _tmdb_id(raw) -> int | None:
     return int(v) if v.isdigit() else None
 
 
+def _danish_overlay(raw, out):
+    """A Danish profile's title page: Danish text and Medierådet rating from TMDB through Jellyseerr.
+
+    Jellyfin has no per-request metadata language (one per library), so this is page-level only.
+    The Danish title is used only when TMDB also has a Danish overview: without a Danish translation
+    TMDB falls back to another language's title, which is no better than the library's.
+    """
+    kind = {'Movie': 'movie', 'Series': 'tv'}.get(raw.get('Type'))
+    tmdb = out.get('tmdb_id')
+    if not kind or not tmdb or not seerr.configured():
+        return
+    try:
+        r = seerr.cached(f't:{kind}:{tmdb}:da', lambda: seerr.call('GET', f'/{kind}/{tmdb}', params={'language': 'da'}),
+                         ttl=6 * 3600) or {}
+    except HTTPException:
+        return  # Danish text is a nicety; the page still works in the library's language
+    overview = (r.get('overview') or '').strip()
+    name = (r.get('title') if kind == 'movie' else r.get('name')) or ''
+    if overview:
+        out['overview'] = overview
+        if name and name != out['name']:
+            out['library_name'] = out['name']
+            out['name'] = name
+        if r.get('tagline'):
+            out['tagline'] = r['tagline']
+    genres = [g['name'] for g in r.get('genres') or [] if isinstance(g, dict) and g.get('name')]
+    if genres:
+        out['genres'] = genres
+    has_dk = out.get('dk_rating') is not None and not out['dk_rating']['estimated']
+    if not has_dk:
+        if label := loc.tmdb_dk_certification(r, kind):
+            out['dk_rating'] = {'label': label, 'estimated': False}
+    out['localized'] = 'da' if overview or genres else None
+
+
 @router.get('/items/{item_id}')
 def detail(item_id: str, pid: int = Depends(require_jellyfin)):
     if not re.match(ID, item_id):
@@ -406,6 +443,8 @@ def detail(item_id: str, pid: int = Depends(require_jellyfin)):
     if raw.get('Type') in ('Movie', 'Series'):
         out['external_ratings'] = seerr.external_ratings('movie' if raw['Type'] == 'Movie' else 'tv', out.get('tmdb_id'),
                                                          _provider_id(raw, 'imdb'))
+    if raw.get('Type') in ('Movie', 'Series') and loc.is_danish(pid):
+        _danish_overlay(raw, out)
     if raw.get('Type') == 'Movie':
         out['trailer'] = _movie_trailer(link, pid, item_id, raw)
         if out['trailer'] and 'video_id' in out['trailer']:

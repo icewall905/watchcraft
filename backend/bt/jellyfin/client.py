@@ -123,6 +123,8 @@ def rating_age(rating: str | None) -> int | None:
         return None
     if r in _NAMED_AGES:
         return _NAMED_AGES[r]
+    if re.fullmatch(r'DK[- ]?A', r):
+        return 0  # Medierådet "A": allowed for everyone
     if '-' in r and r.split('-', 1)[1] in _NAMED_AGES and len(r.split('-', 1)[0]) == 2:
         return _NAMED_AGES[r.split('-', 1)[1]]  # country prefix: US-PG, GB-U
     m = re.search(r'(\d{1,2})\+?A?$', r)
@@ -154,6 +156,7 @@ def item(raw: dict, image_url) -> dict:
     backdrop = image_url(iid, 'Backdrop', backdrops[0]) if backdrops else None
     if not backdrop and raw.get('ParentBackdropItemId') and raw.get('ParentBackdropImageTags'):
         backdrop = image_url(raw['ParentBackdropItemId'], 'Backdrop', raw['ParentBackdropImageTags'][0])
+    from .locale import dk_rating  # locale imports this module
     runtime = _secs(raw.get('RunTimeTicks'))
     position = _secs(ud.get('PlaybackPositionTicks'))
     out = {
@@ -165,6 +168,7 @@ def item(raw: dict, image_url) -> dict:
         'overview': raw.get('Overview', ''),
         'runtime_s': runtime,
         'official_rating': raw.get('OfficialRating'),
+        'dk_rating': dk_rating(raw.get('OfficialRating')),
         'community_rating': raw.get('CommunityRating'),
         'genres': raw.get('Genres') or [],
         'series_id': raw.get('SeriesId'),

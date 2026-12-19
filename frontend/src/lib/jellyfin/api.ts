@@ -1,11 +1,12 @@
 // Jellyfin API client (/api/jellyfin). Backend: backend/bt/jellyfin/api.py.
 // Image and media URLs come back signed and proxied: the Jellyfin token never reaches the browser.
 import { request } from '$lib/api';
+import { fmtMinutes, type DkRating } from '$lib/locale.svelte';
 
 export type Track = { index: number; label: string; lang: string | null; default: boolean; forced?: boolean; external?: boolean; text?: boolean; url?: string; burned?: boolean };
 export type Item = {
 	id: string; name: string; type: string; collection_type: string | null; year: number | null; overview: string;
-	runtime_s: number; official_rating: string | null; community_rating: number | null; genres: string[];
+	runtime_s: number; official_rating: string | null; dk_rating?: DkRating; community_rating: number | null; genres: string[];
 	series_id: string | null; series_name: string | null; season_id: string | null; season: number | null; episode: number | null;
 	premiere: string | null; is_folder: boolean; child_count: number | null; unplayed: number | null; played: boolean; favorite: boolean;
 	position_s: number; progress: number; image: string | null; thumb: string | null; backdrop: string | null; playable: boolean;
@@ -14,6 +15,8 @@ export type Item = {
 	audio?: Track[]; subtitles?: Track[];
 	rating_from_series?: boolean; studios?: string[]; countries?: string[];
 	tagline?: string; original_title?: string | null; critic_rating?: number | null; external_ratings?: ExternalRatings | null;
+	/** Danish profiles: the library's own title when the page shows TMDB's Danish one. */
+	library_name?: string; localized?: 'da' | null;
 	video?: { width: number | null; height: number | null; codec: string | null; range: string | null };
 	trailer?: { item_id: string } | { url: string; video_id: string } | null;
 	seasons?: Item[]; episodes?: Item[]; next_up?: Item | null;
@@ -120,7 +123,7 @@ export type Title = {
 	rating: number | null; poster: string | null; backdrop: string | null; status: WantStatus; jellyfin_id: string | null;
 };
 export type TitleDetail = Title & {
-	tagline: string; genres: string[]; runtime_min: number | null; official_rating: string | null; studios: string[]; status_text: string;
+	tagline: string; genres: string[]; runtime_min: number | null; official_rating: string | null; dk_rating?: DkRating; studios: string[]; status_text: string;
 	cast: { id: number; name: string; role: string; image: string | null }[]; crew: { role: string; names: string }[];
 	seasons: { number: number; name: string; episodes: number; date: string | null; status: WantStatus }[];
 	trailer_key: string | null; original_title: string | null; imdb_id: string | null; external_ratings: ExternalRatings | null;
@@ -173,9 +176,7 @@ export const forget = (prefix: string) => { for (const k of [...memo.keys()]) if
 export const img = (url: string | null, w: number) => (url ? `${url}?w=${w}` : null);
 
 export function fmtRuntime(s: number): string {
-	if (!s) return '';
-	const m = Math.round(s / 60);
-	return m >= 60 ? `${Math.floor(m / 60)} h ${m % 60} min` : `${m} min`;
+	return s ? fmtMinutes(Math.round(s / 60)) : '';
 }
 
 export function fmtTime(s: number): string {

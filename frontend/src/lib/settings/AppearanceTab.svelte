@@ -6,6 +6,7 @@
 	import { toast } from '$lib/stores/toast.svelte';
 	import { THEMES } from '$lib/themes';
 	import Section from './Section.svelte';
+	import { DANISH } from '$lib/locale.svelte';
 	import { LANDING_CHOICES, inAndroidApp, landingPath } from '$lib/navigation';
 
 	let saving = $state(false);
@@ -20,6 +21,11 @@
 		} catch { /* The API client displays the error. */ }
 		finally { savingShelf = false; }
 	}
+	const LOCALES = [
+		{ id: '', name: 'Default', description: 'Your browser’s formats; library metadata as Jellyfin has it.' },
+		{ id: DANISH, name: 'Dansk (da-DK)', description: 'Danish dates and numbers, Danish film data and age ratings.' }
+	] as const;
+	const profileLocale = $derived(session.profile?.prefs?.locale === DANISH ? DANISH : '');
 	const TONES = [
 		{ id: 'professional', name: 'Professional', description: 'Plain, neutral progress notes.' },
 		{ id: 'friendly', name: 'Friendly', description: 'Warm, everyday language. Default.' },
@@ -78,6 +84,21 @@
 	</div>
 </Section>
 </div>
+
+{#if session.profile}
+<div class="device-section">
+<Section title="Language and region" intro="For this profile. Danish shows dates, times, numbers and durations the Danish way, and The Marquee shows Danish titles, descriptions and genres where TMDB has them, with Medierådet age ratings (A, 7, 11, 15). The Hub's own menus and buttons stay in English.">
+ <div class="themes" aria-label="Language and region">
+  {#each LOCALES as l}
+   <button class="theme-card" class:selected={profileLocale === l.id} aria-pressed={profileLocale === l.id} disabled={savingShelf}
+	use:focusable={{ group: 'display-locale', id: `locale-${l.id || 'default'}`, onSelect: () => saveShelf({ locale: l.id || null }) }}>
+	<span class="details"><span class="name">{l.name}</span><span class="small muted">{l.description}</span></span>
+   </button>
+  {/each}
+ </div>
+</Section>
+</div>
+{/if}
 
 {#if session.hubAllowed}
 <div class="device-section">

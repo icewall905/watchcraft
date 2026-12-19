@@ -8,6 +8,7 @@
 	import TrailerPlayer from '$lib/jellyfin/TrailerPlayer.svelte';
 	import { fadein } from '$lib/jellyfin/fadein';
 	import { peek, ratingBadges, ratingFacts, remember, seerr, WANT_LABEL, type Title, type TitleDetail } from '$lib/jellyfin/api';
+	import { fmtDay, fmtMinutes, ratingDetail, ratingText } from '$lib/locale.svelte';
 	import { session } from '$lib/stores/session.svelte';
 
 	/** A movie or show from Jellyseerr (TMDB data): details, cast, and Add to wanted when it is not in the library. */
@@ -31,9 +32,9 @@
 
 	const missing = $derived(t?.seasons.filter((s) => s.status === 'none') ?? []);
 	const facts = $derived(t ? [
-		{ label: kind === 'tv' ? 'First aired' : 'Release date', value: t.date },
-		{ label: 'Age rating', value: t.official_rating },
-		{ label: 'Runtime', value: t.runtime_min ? (t.runtime_min >= 60 ? `${Math.floor(t.runtime_min / 60)} h ${t.runtime_min % 60} min` : `${t.runtime_min} min`) : null },
+		{ label: kind === 'tv' ? 'First aired' : 'Release date', value: fmtDay(t.date) },
+		{ label: 'Age rating', value: ratingDetail(t.official_rating, t.dk_rating) },
+		{ label: 'Runtime', value: t.runtime_min ? fmtMinutes(t.runtime_min) : null },
 		{ label: 'Genres', value: t.genres.join(', ') },
 		{ label: kind === 'tv' ? 'Network' : 'Studios', value: t.studios.join(', ') },
 		{ label: 'Status', value: t.status_text },
@@ -61,7 +62,7 @@
 				<h1>{t.title}</h1>
 				<p class="facts small">
 					{[t.year, kind === 'tv' ? 'Show' : 'Movie'].filter(Boolean).join(' · ')}
-					{#if t.official_rating} · <span class="rating">{t.official_rating}</span>{/if}
+					{#if ratingText(t.official_rating, t.dk_rating)} · <span class="rating" title={ratingDetail(t.official_rating, t.dk_rating)}>{ratingText(t.official_rating, t.dk_rating)}</span>{/if}
 					{#if t.rating} · ★ {t.rating.toFixed(1)}{/if}
 					{#each ratingBadges(t.external_ratings) as score}{' · '}<span class="ext-score">{score}</span>{/each}
 					{#if WANT_LABEL[t.status]} · <strong class="state">{WANT_LABEL[t.status]}</strong>{/if}

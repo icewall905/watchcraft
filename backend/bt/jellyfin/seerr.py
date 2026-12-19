@@ -21,6 +21,7 @@ from ..access import hub_allowed, profile_id, require_admin
 from ..db import get_kv, save_setting, session
 from . import client as jf
 from . import imdb
+from . import locale as loc
 from . import trailer as trailer_cache
 from .models import JellyfinLink
 
@@ -234,8 +235,9 @@ def discover(row: str, page: int = 1, pid: int = Depends(require_seerr)):
         raise HTTPException(404, 'unknown row')
     name, path, spec = ROWS[row]
     page = min(max(1, page), 20)
-    params = {**_row_params(spec), 'page': page}
-    r = cached(f'd:{row}:{page}:{dt.date.today()}', lambda: call('GET', path, params=params)) or {}
+    lang = loc.tmdb_language(pid)
+    params = {**_row_params(spec), 'page': page, 'language': lang}
+    r = cached(f'd:{row}:{page}:{dt.date.today()}:{lang}', lambda: call('GET', path, params=params)) or {}
     return {'id': row, 'title': name, 'items': _titles(r.get('results')), 'page': page,
             'pages': r.get('totalPages') or 1}
 
@@ -245,7 +247,7 @@ def search(q: str, page: int = 1, pid: int = Depends(require_seerr)):
     q = q.strip()[:100]
     if not q:
         return {'titles': [], 'people': []}
-    r = call('GET', '/search', params={'query': q, 'page': min(max(1, page), 20)}) or {}
+    r = call('GET', '/search', params={'query': q, 'page': min(max(1, page), 20), 'language': loc.tmdb_language(pid)}) or {}
     rows = [x for x in r.get('results') or [] if isinstance(x, dict)]
     return {'titles': _titles(x for x in rows if x.get('mediaType') in ('movie', 'tv')),
             'people': [p for p in (person_card(x) for x in rows if x.get('mediaType') == 'person') if p]}
@@ -342,9 +344,23 @@ def _seerr_ratings(media_type: str, tmdb_id: int | None) -> dict | None:
         return None
 
 
+def _english(path: str, key: str) -> dict:
+    """Jellyseerr's default-language (English) record, for text TMDB has no Danish translation of."""
+    try:
+        return cached(key, lambda: call('GET', path) or {}, ttl=60) or {}
+    except HTTPException:
+        return {}
+
+
 @router.get('/title/{media_type}/{tmdb_id}')
 def title_detail(media_type: Literal['movie', 'tv'], tmdb_id: int, pid: int = Depends(require_seerr)):
-    r = cached(f't:{media_type}:{tmdb_id}', lambda: call('GET', f'/{media_type}/{tmdb_id}'), ttl=60) or {}
+    lang = loc.tmdb_language(pid)
+    r = cached(f't:{media_type}:{tmdb_id}:{lang}', lambda: call('GET', f'/{media_type}/{tmdb_id}', params={'language': lang}),
+               ttl=60) or {}
+    if lang and not r.get('overview'):
+        # TMDB leaves the overview empty when it has no Danish translation: keep the English one then.
+        en = _english(f'/{media_type}/{tmdb_id}', f't:{media_type}:{tmdb_id}:None')
+        r = {**r, 'overview': en.get('overview') or '', 'tagline': r.get('tagline') or en.get('tagline') or ''}
     out = title({**r, 'mediaType': media_type}) or {}
     rel = (r.get('relatedVideos') or [])
     seasons = []
@@ -370,6 +386,8 @@ def title_detail(media_type: Literal['movie', 'tv'], tmdb_id: int, pid: int = De
         seasons=seasons, trailer_key=_trailer(rel), original_title=r.get('originalTitle') or r.get('originalName'),
         imdb_id=(r.get('externalIds') or {}).get('imdbId') or r.get('imdbId'))
     out['external_ratings'] = external_ratings(media_type, tmdb_id, out['imdb_id'])
+    dk = loc.tmdb_dk_certification(r, media_type)
+    out['dk_rating'] = {'label': dk, 'estimated': False} if dk else loc.dk_rating(rating)
     if out['trailer_key']:
         # Like a library film: opening the page fetches the trailer, so Play Trailer plays a local file.
         trailer_cache.ensure(out['trailer_key'])
@@ -380,19 +398,23 @@ def title_detail(media_type: Literal['movie', 'tv'], tmdb_id: int, pid: int = De
 def title_similar(media_type: Literal['movie', 'tv'], tmdb_id: int, pid: int = Depends(require_seerr)):
     def load():
         try:
-            return call('GET', f'/{media_type}/{tmdb_id}/recommendations') or {}
+            return call('GET', f'/{media_type}/{tmdb_id}/recommendations', params={'language': lang}) or {}
         except HTTPException:
             return {}
-    return {'items': _titles(cached(f's:{media_type}:{tmdb_id}', load).get('results'))[:20]}
+    lang = loc.tmdb_language(pid)
+    return {'items': _titles(cached(f's:{media_type}:{tmdb_id}:{lang}', load).get('results'))[:20]}
 
 
 @router.get('/person/{person_id}')
 def person(person_id: int, pid: int = Depends(require_seerr)):
     def load():
-        p = call('GET', f'/person/{person_id}') or {}
-        credits = call('GET', f'/person/{person_id}/combined_credits') or {}
+        p = call('GET', f'/person/{person_id}', params={'language': lang}) or {}
+        credits = call('GET', f'/person/{person_id}/combined_credits', params={'language': lang}) or {}
         return p, credits
-    p, credits = cached(f'p:{person_id}', load)
+    lang = loc.tmdb_language(pid)
+    p, credits = cached(f'p:{person_id}:{lang}', load)
+    if lang and not p.get('biography'):
+        p = {**p, 'biography': _english(f'/person/{person_id}', f'pe:{person_id}').get('biography') or ''}
     acted = _titles(sorted((c for c in credits.get('cast') or [] if isinstance(c, dict)),
                            key=lambda c: -(c.get('popularity') or 0)))
     seen = {(t['media_type'], t['tmdb_id']) for t in acted}

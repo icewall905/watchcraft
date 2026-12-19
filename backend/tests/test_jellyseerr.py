@@ -163,7 +163,7 @@ def test_title_detail_adds_cached_rotten_tomatoes_and_imdb(fake):
         assert tv == {'rt_critics': 89, 'rt_critics_label': 'Fresh', 'rt_audience': None, 'rt_audience_label': None,
                       'rt_url': 'https://www.rottentomatoes.com/tv/got', 'imdb': None, 'imdb_url': None}
         # The title itself is re-read after a minute; the ratings stay cached.
-        seerr._cache.pop('t:movie:603')
+        seerr._cache.pop('t:movie:603:None')
         c.get('/api/jellyfin/seerr/title/movie/603')
         assert _ratings_calls(fake) == ['/api/v1/movie/603/ratingscombined', '/api/v1/tv/1399/ratings']
 

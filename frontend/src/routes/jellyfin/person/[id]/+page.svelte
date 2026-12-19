@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { fmtDay } from '$lib/locale.svelte';
 	import '$lib/jellyfin/detail.css';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
@@ -78,7 +79,7 @@
 			<div class="meta">
 				<h1>{name}</h1>
 				<p class="facts small">
-					{[web?.department, born && `Born ${born}${place ? ` in ${place}` : ''}`, died && `Died ${died}`].filter(Boolean).join(' · ')}
+					{[web?.department, born && `Born ${fmtDay(born)}${place ? ` in ${place}` : ''}`, died && `Died ${fmtDay(died)}`].filter(Boolean).join(' · ')}
 				</p>
 				{#if bio}
 					<p class="ov" class:clamp6={!bioOpen}>{bio}</p>

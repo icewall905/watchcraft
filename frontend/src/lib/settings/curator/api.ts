@@ -1,5 +1,6 @@
 // Settings → Curator: what the curator knows, what it learned and why (/api/curator).
 import { request } from '$lib/api';
+import { uiLocale } from '$lib/locale.svelte';
 
 export type Surface = 'video' | 'short' | 'article' | 'news' | 'meme' | 'web' | 'moodboard' | 'music' | 'commonroom' | 'hub' | 'correction';
 export type SignalKind = 'like' | 'love' | 'dislike' | 'save' | 'dismiss' | 'read' | 'seen' | 'overrule_up' | 'overrule_down'
@@ -108,8 +109,8 @@ export function safeHref(u: string | undefined): string {
 export const direction = (p: Polarity) => (p === 1 ? 'Prefer' : 'Avoid');
 
 const day = (t: number) => new Date(t * 1000);
-export const shortDate = (t: number) => day(t).toLocaleDateString('en', { month: 'short', day: 'numeric' });
-export const longDate = (t: number) => day(t).toLocaleString('en', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+export const shortDate = (t: number) => day(t).toLocaleDateString(uiLocale() ?? 'en', { month: 'short', day: 'numeric' });
+export const longDate = (t: number) => day(t).toLocaleString(uiLocale() ?? 'en', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 function dateRange(times: number[]) {
 	const lo = day(Math.min(...times)), hi = day(Math.max(...times));
 	const a = shortDate(lo.getTime() / 1000);

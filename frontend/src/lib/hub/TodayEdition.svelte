@@ -15,6 +15,7 @@
 	import SeenDismiss from '$lib/hub/SeenDismiss.svelte';
 	import ShelfStatus from '$lib/hub/ShelfStatus.svelte';
 	import Overview from '$lib/hub/overview/Overview.svelte';
+	import { uiLocale } from '$lib/locale.svelte';
 
 	let { onloadingchange }: { onloadingchange?: (loading: boolean) => void } = $props();
 	let edition = $state<TodayEdition | null>(null);
@@ -132,7 +133,7 @@
 		const name = session.profile?.name ? `, ${session.profile.name}` : '';
 		return `${hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening'}${name}`;
 	});
-	const today = $derived(new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(clock)));
+	const today = $derived(new Intl.DateTimeFormat(uiLocale(), { weekday: 'long', month: 'long', day: 'numeric' }).format(new Date(clock)));
 	const itemHref = (entry: EditionEntry) => `/item/${entry.item_id}`;
 	const hasLocalImage = (entry: EditionEntry) => entry.item.local_image;
 	const archivedSummary = (entry: EditionEntry) => typeof entry.item.enrichment?.summary === 'string' ? entry.item.enrichment.summary.trim() : '';

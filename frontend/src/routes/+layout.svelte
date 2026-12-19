@@ -26,6 +26,7 @@
 	import ProfilePin from '$lib/components/ProfilePin.svelte';
 	import Login from '$lib/components/Login.svelte';
 	import { applyTheme } from '$lib/themes';
+	import { setDisplayLocale } from '$lib/locale.svelte';
 	import PlaybackPicker from '$lib/components/PlaybackPicker.svelte';
 	import { playback } from '$lib/stores/playback.svelte';
 	import { immersive } from '$lib/stores/immersive.svelte';
@@ -88,6 +89,8 @@
 		const stopPlayback = playback.start();
 		return () => { stopNotify(); stopPlayback(); };
 	});
+	// Danish (da-DK) is a per-profile choice: Settings → Appearance → Language and region.
+	$effect(() => setDisplayLocale(session.profile?.prefs?.locale));
 	$effect(() => {
 		const selected = session.settings?.appearance?.theme;
 		// Paper is a reading-room theme. Existing video chrome keeps its original palette.
