@@ -7,7 +7,7 @@
 	import WantButton from '$lib/jellyfin/WantButton.svelte';
 	import TrailerPlayer from '$lib/jellyfin/TrailerPlayer.svelte';
 	import { fadein } from '$lib/jellyfin/fadein';
-	import { peek, remember, seerr, WANT_LABEL, type Title, type TitleDetail } from '$lib/jellyfin/api';
+	import { peek, ratingBadges, ratingFacts, remember, seerr, WANT_LABEL, type Title, type TitleDetail } from '$lib/jellyfin/api';
 	import { session } from '$lib/stores/session.svelte';
 
 	/** A movie or show from Jellyseerr (TMDB data): details, cast, and Add to wanted when it is not in the library. */
@@ -38,6 +38,8 @@
 		{ label: kind === 'tv' ? 'Network' : 'Studios', value: t.studios.join(', ') },
 		{ label: 'Status', value: t.status_text },
 		{ label: 'Original title', value: t.original_title !== t.title ? t.original_title : null },
+		{ label: 'TMDB rating', value: t.rating ? `${t.rating.toFixed(1)} / 10` : null },
+		...ratingFacts(t.external_ratings),
 		...t.crew.map((c) => ({ label: c.role, value: c.names }))
 	].filter((f) => f.value) : []);
 
@@ -61,6 +63,7 @@
 					{[t.year, kind === 'tv' ? 'Show' : 'Movie'].filter(Boolean).join(' · ')}
 					{#if t.official_rating} · <span class="rating">{t.official_rating}</span>{/if}
 					{#if t.rating} · ★ {t.rating.toFixed(1)}{/if}
+					{#each ratingBadges(t.external_ratings) as score}{' · '}<span class="ext-score">{score}</span>{/each}
 					{#if WANT_LABEL[t.status]} · <strong class="state">{WANT_LABEL[t.status]}</strong>{/if}
 				</p>
 				<div class="acts">

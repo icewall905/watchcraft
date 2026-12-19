@@ -22,6 +22,7 @@ class FakeSeerr:
     def __init__(self):
         self.calls: list[httpx.Request] = []
         self.requests: list[dict] = []
+        self.ratings_down = False
 
     def __call__(self, req: httpx.Request) -> httpx.Response:
         self.calls.append(req)
@@ -44,6 +45,16 @@ class FakeSeerr:
             assert 'primaryReleaseDateGte' in q
             return httpx.Response(200, json={'results': [{'id': 1, 'title': 'New One', 'releaseDate': '2026-11-01',
                                                           'posterPath': '/evil/../x.jpg'}], 'totalPages': 3})
+        if p.endswith(('/ratingscombined', '/ratings')) and self.ratings_down:
+            return httpx.Response(500)
+        if p == '/movie/603/ratingscombined':
+            return httpx.Response(200, json={
+                'rt': {'title': 'The Matrix', 'year': 1999, 'url': 'https://www.rottentomatoes.com/m/matrix',
+                       'criticsScore': 83, 'criticsRating': 'Certified Fresh', 'audienceScore': 85, 'audienceRating': 'Upright'},
+                'imdb': {'title': 'The Matrix', 'url': 'https://www.imdb.com/title/tt0133093', 'criticsScore': 8.7}})
+        if p == '/tv/1399/ratings':
+            return httpx.Response(200, json={'title': 'Game of Thrones', 'year': 2011, 'url': 'https://www.rottentomatoes.com/tv/got',
+                                             'criticsScore': 89, 'criticsRating': 'Fresh', 'audienceScore': 'n/a'})
         if p == '/movie/603':
             return httpx.Response(200, json={
                 'id': 603, 'title': 'The Matrix', 'releaseDate': '1999-03-30', 'runtime': 136, 'genres': [{'name': 'Action'}],
@@ -132,3 +143,68 @@ def test_config_search_detail_request(fake):
 
         assert c.get('/api/jellyfin/seerr/img/w342/..%2Fx.jpg').status_code == 404
         assert c.get('/api/jellyfin/seerr/img/huge/x.jpg').status_code == 404
+
+
+MATRIX_RATINGS = {'rt_critics': 83, 'rt_critics_label': 'Certified Fresh', 'rt_audience': 85, 'rt_audience_label': 'Upright',
+                  'rt_url': 'https://www.rottentomatoes.com/m/matrix', 'imdb': 8.7, 'imdb_url': 'https://www.imdb.com/title/tt0133093'}
+
+
+def _ratings_calls(fake):
+    return [r.url.path for r in fake.calls if r.url.path.endswith(('/ratingscombined', '/ratings'))]
+
+
+def test_title_detail_adds_cached_rotten_tomatoes_and_imdb(fake):
+    with TestClient(app) as c:
+        assert c.put('/api/jellyfin/seerr/config', json={'url': 'seerr.lan:5055', 'api_key': KEY}).status_code == 200
+        assert c.get('/api/jellyfin/seerr/title/movie/603').json()['external_ratings'] == MATRIX_RATINGS
+        tv = c.get('/api/jellyfin/seerr/title/tv/1399').json()['external_ratings']
+        # TV gets Rotten Tomatoes only; a junk audience score is dropped, not shown.
+        assert tv == {'rt_critics': 89, 'rt_critics_label': 'Fresh', 'rt_audience': None, 'rt_audience_label': None,
+                      'rt_url': 'https://www.rottentomatoes.com/tv/got', 'imdb': None, 'imdb_url': None}
+        # The title itself is re-read after a minute; the ratings stay cached.
+        seerr._cache.pop('t:movie:603')
+        c.get('/api/jellyfin/seerr/title/movie/603')
+        assert _ratings_calls(fake) == ['/api/v1/movie/603/ratingscombined', '/api/v1/tv/1399/ratings']
+
+
+def test_ratings_missing_is_cached_but_an_outage_is_not(fake):
+    with TestClient(app) as c:
+        c.put('/api/jellyfin/seerr/config', json={'url': 'seerr.lan:5055', 'api_key': KEY})
+        assert seerr.external_ratings('movie', 1) is None  # Seerr 404s titles it has no ratings for
+        assert seerr.external_ratings('movie', 1) is None
+        assert _ratings_calls(fake) == ['/api/v1/movie/1/ratingscombined']
+        fake.ratings_down = True
+        assert c.get('/api/jellyfin/seerr/title/movie/603').json()['external_ratings'] is None
+        fake.ratings_down = False
+        n = len(_ratings_calls(fake))
+        assert c.get('/api/jellyfin/seerr/title/movie/603').json()['external_ratings'] is None  # backing off
+        assert len(_ratings_calls(fake)) == n
+        seerr._ratings_down_until = 0.0
+        assert c.get('/api/jellyfin/seerr/title/movie/603').json()['external_ratings'] == MATRIX_RATINGS
+        assert seerr.external_ratings('movie', None) is None and seerr.external_ratings('person', 603) is None
+
+
+def test_ratings_are_skipped_when_seerr_is_not_set_up(fake):
+    assert seerr.external_ratings('movie', 603) is None
+    assert fake.calls == []
+
+
+def test_library_detail_gets_ratings_by_tmdb_id(fake, monkeypatch):
+    from bt.jellyfin import client as jf
+    from test_jellyfin import FakeJellyfin, MOVIE, EP1, StreamingMock, _setup
+    jfake = FakeJellyfin()
+    monkeypatch.setattr(jf, 'transport', httpx.MockTransport(jfake))
+    monkeypatch.setattr(jf, 'async_transport', StreamingMock(jfake))
+    jf._aclients.clear()
+    drop_kv(jf.CONFIG_KEY)
+    try:
+        with TestClient(app) as c:
+            _setup(c)
+            assert c.get(f'/api/jellyfin/items/{MOVIE}').json()['external_ratings'] is None  # Seerr not set up
+            c.put('/api/jellyfin/seerr/config', json={'url': 'seerr.lan:5055', 'api_key': KEY})
+            d = c.get(f'/api/jellyfin/items/{MOVIE}').json()
+            assert d['tmdb_id'] == 603 and d['external_ratings'] == MATRIX_RATINGS and d['critic_rating'] == 82
+            assert 'external_ratings' not in c.get(f'/api/jellyfin/items/{EP1}').json()
+    finally:
+        jf._aclients.clear()
+        drop_kv(jf.CONFIG_KEY)

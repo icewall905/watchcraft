@@ -35,6 +35,9 @@ img_transport: httpx.AsyncBaseTransport | None = None
 # mediaInfo.status in Seerr: 1 unknown, 2 pending, 3 processing, 4 partially available, 5 available, 6 deleted
 _STATUS = {2: 'requested', 3: 'processing', 4: 'partial', 5: 'available'}
 _TTL = 600.0
+_RATINGS_TTL = 6 * 3600.0
+_RATINGS_BACKOFF = 60.0
+_ratings_down_until = 0.0
 _cache: dict[str, tuple[float, Any]] = {}
 _cache_lock = threading.Lock()
 
@@ -51,13 +54,13 @@ def configured() -> bool:
 
 
 def call(method: str, path: str, *, params: dict | None = None, json: Any = None,
-         url: str | None = None, key: str | None = None) -> Any:
+         url: str | None = None, key: str | None = None, timeout: float = 15.0) -> Any:
     c = config()
     base, api_key = url or c['url'], key if key is not None else c['api_key']
     if not base or not api_key:
         raise HTTPException(409, 'Jellyseerr is not set up. An administrator can add it in Settings → Jellyfin.')
     try:
-        with httpx.Client(base_url=base.rstrip('/') + '/api/v1', transport=transport, timeout=httpx.Timeout(15.0),
+        with httpx.Client(base_url=base.rstrip('/') + '/api/v1', transport=transport, timeout=httpx.Timeout(timeout),
                           headers={'X-Api-Key': api_key, 'Accept': 'application/json'}) as cl:
             r = cl.request(method, path, params={k: v for k, v in (params or {}).items() if v not in (None, '')}, json=json)
     except httpx.HTTPError as e:
@@ -97,8 +100,10 @@ def cached(key: str, fn, ttl: float = _TTL):
 
 
 def clear_cache() -> None:
+    global _ratings_down_until
     with _cache_lock:
         _cache.clear()
+    _ratings_down_until = 0.0
 
 
 # ---------------------------------------------------------------- access
@@ -269,6 +274,54 @@ def _trailer(videos) -> str | None:
     return None
 
 
+def _num(v, lo: float, hi: float) -> float | None:
+    return v if isinstance(v, (int, float)) and not isinstance(v, bool) and lo <= v <= hi else None
+
+
+def _parse_ratings(r) -> dict | None:
+    """Seerr's ratingscombined gives {rt: {...}, imdb: {...}}; its TV /ratings gives the RT block alone."""
+    if not isinstance(r, dict):
+        return None
+    rt = r.get('rt') if 'rt' in r or 'imdb' in r else r
+    rt = rt if isinstance(rt, dict) else {}
+    imdb = r.get('imdb') if isinstance(r.get('imdb'), dict) else {}
+    out = {'rt_critics': _num(rt.get('criticsScore'), 0, 100), 'rt_critics_label': rt.get('criticsRating') or None,
+           'rt_audience': _num(rt.get('audienceScore'), 0, 100), 'rt_audience_label': rt.get('audienceRating') or None,
+           'rt_url': rt.get('url') or None, 'imdb': _num(imdb.get('criticsScore'), 0, 10), 'imdb_url': imdb.get('url') or None}
+    if out['rt_critics'] is None and out['rt_audience'] is None:
+        out.update(rt_critics_label=None, rt_audience_label=None, rt_url=None)
+    if out['imdb'] is None:
+        out['imdb_url'] = None
+    return out if out['rt_critics'] is not None or out['rt_audience'] is not None or out['imdb'] is not None else None
+
+
+def external_ratings(media_type: str, tmdb_id: int | None) -> dict | None:
+    """Rotten Tomatoes and IMDb scores through Jellyseerr, cached for hours. None when unknown or Seerr is down."""
+    if media_type not in ('movie', 'tv') or not tmdb_id or not configured():
+        return None
+    path = f'/movie/{tmdb_id}/ratingscombined' if media_type == 'movie' else f'/tv/{tmdb_id}/ratings'
+
+    def load():
+        try:
+            return _parse_ratings(call('GET', path, timeout=5.0))
+        except HTTPException as e:
+            if e.status_code == 404:  # Seerr's "no ratings for this title": remember that too.
+                return None
+            raise
+    global _ratings_down_until
+    key = f'r:{media_type}:{tmdb_id}'
+    with _cache_lock:
+        hit = _cache.get(key)
+    if not hit and time.monotonic() < _ratings_down_until:
+        return None  # Seerr failed a moment ago: don't make every page wait on its timeout
+    try:
+        return cached(key, load, ttl=_RATINGS_TTL)
+    except HTTPException:
+        # Transient: not cached per title, but pages skip the lookup for a minute.
+        _ratings_down_until = time.monotonic() + _RATINGS_BACKOFF
+        return None
+
+
 @router.get('/title/{media_type}/{tmdb_id}')
 def title_detail(media_type: Literal['movie', 'tv'], tmdb_id: int, pid: int = Depends(require_seerr)):
     r = cached(f't:{media_type}:{tmdb_id}', lambda: call('GET', f'/{media_type}/{tmdb_id}'), ttl=60) or {}
@@ -295,7 +348,8 @@ def title_detail(media_type: Literal['movie', 'tv'], tmdb_id: int, pid: int = De
         crew=_crew(r.get('credits')) + ([{'role': 'Created by', 'names': ', '.join(c['name'] for c in r['createdBy'] if c.get('name'))}]
                                        if r.get('createdBy') else []),
         seasons=seasons, trailer_key=_trailer(rel), original_title=r.get('originalTitle') or r.get('originalName'),
-        imdb_id=(r.get('externalIds') or {}).get('imdbId') or r.get('imdbId'))
+        imdb_id=(r.get('externalIds') or {}).get('imdbId') or r.get('imdbId'),
+        external_ratings=external_ratings(media_type, tmdb_id))
     if out['trailer_key']:
         # Like a library film: opening the page fetches the trailer, so Play Trailer plays a local file.
         trailer_cache.ensure(out['trailer_key'])

@@ -121,7 +121,7 @@ class FakeJellyfin:
              'ImageTags': {'Primary': 'tag1'}, 'BackdropImageTags': ['bd1'],
              'UserData': {'PlaybackPositionTicks': position * jf.TICKS, 'Played': False}}
         if detail:
-            m.update(OfficialRating='PG-13', CriticRating=82, Studios=[{'Name': 'Studio One'}],
+            m.update(OfficialRating='PG-13', CriticRating=82, ProviderIds={'Tmdb': '603'}, Studios=[{'Name': 'Studio One'}],
                      ProductionLocations=['Denmark'], OriginalTitle='Filmen', Taglines=['A quiet mystery'],
                      People=[{'Id': PERSON, 'Name': 'A Performer', 'Role': 'Lead', 'Type': 'Actor', 'PrimaryImageTag': 'headshot'},
                              {'Name': 'A Director', 'Type': 'Director'}],

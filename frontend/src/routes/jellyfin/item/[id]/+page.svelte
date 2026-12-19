@@ -5,7 +5,7 @@
 	import Row from '$lib/components/Row.svelte';
 	import Card from '$lib/jellyfin/Card.svelte';
 	import TrailerPlayer from '$lib/jellyfin/TrailerPlayer.svelte';
-	import { fmtRuntime, fmtTime, img, jellyfin, peek, remember, subtitleLine, type Item } from '$lib/jellyfin/api';
+	import { fmtRuntime, fmtTime, img, jellyfin, peek, ratingBadges, ratingFacts, remember, subtitleLine, type Item } from '$lib/jellyfin/api';
 	import { fadein } from '$lib/jellyfin/fadein';
 	import { playback } from '$lib/stores/playback.svelte';
 	import { session } from '$lib/stores/session.svelte';
@@ -69,6 +69,8 @@
 		{ label: 'Production locations', value: it.countries?.join(', ') },
 		{ label: 'Original title', value: it.original_title !== it.name ? it.original_title : null },
 		{ label: 'Critics’ score', value: it.critic_rating != null ? `${it.critic_rating}%` : null },
+		{ label: 'Community rating', value: it.community_rating != null ? `${it.community_rating.toFixed(1)} / 10` : null },
+		...ratingFacts(it.external_ratings),
 		{ label: 'Video', value: it.video && [
 			it.video.width && it.video.height ? `${it.video.width} × ${it.video.height}` : '',
 			it.video.codec?.toUpperCase(), it.video.range
@@ -110,6 +112,7 @@
 					{subtitleLine(it)}
 					{#if it.official_rating} · <span class="rating">{it.official_rating}</span>{/if}
 					{#if it.community_rating != null} · ★ {it.community_rating.toFixed(1)}{/if}
+					{#each ratingBadges(it.external_ratings) as score}{' · '}<span class="ext-score">{score}</span>{/each}
 				</p>
 				<div class="acts">
 					{#if playTarget}

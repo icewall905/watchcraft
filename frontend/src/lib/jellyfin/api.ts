@@ -13,7 +13,7 @@ export type Item = {
 	tmdb_id?: number | null;
 	audio?: Track[]; subtitles?: Track[];
 	rating_from_series?: boolean; studios?: string[]; countries?: string[];
-	tagline?: string; original_title?: string | null; critic_rating?: number | null;
+	tagline?: string; original_title?: string | null; critic_rating?: number | null; external_ratings?: ExternalRatings | null;
 	video?: { width: number | null; height: number | null; codec: string | null; range: string | null };
 	trailer?: { item_id: string } | { url: string; video_id: string } | null;
 	seasons?: Item[]; episodes?: Item[]; next_up?: Item | null;
@@ -87,6 +87,33 @@ export type JfPerson = { id: string; name: string; overview: string; birth: stri
 
 // ---------------------------------------------------------------- Jellyseerr (backend/bt/jellyfin/seerr.py)
 
+/** Rotten Tomatoes and IMDb scores Jellyseerr looks up by TMDB id (seerr.external_ratings). */
+export type ExternalRatings = {
+	rt_critics: number | null; rt_critics_label: string | null; rt_audience: number | null; rt_audience_label: string | null;
+	rt_url: string | null; imdb: number | null; imdb_url: string | null;
+};
+
+/** Short scores for a title page's hero line, after TMDB's and Jellyfin's own. */
+export function ratingBadges(r: ExternalRatings | null | undefined): string[] {
+	if (!r) return [];
+	return [
+		r.rt_critics != null ? `RT ${r.rt_critics}%` : '',
+		r.rt_audience != null ? `Audience ${r.rt_audience}%` : '',
+		r.imdb != null ? `IMDb ${r.imdb.toFixed(1)}` : ''
+	].filter(Boolean);
+}
+
+/** The same scores, spelled out for the Details list. */
+export function ratingFacts(r: ExternalRatings | null | undefined): { label: string; value: string | null }[] {
+	if (!r) return [];
+	const pct = (n: number | null, label: string | null) => (n != null ? [`${n}%`, label].filter(Boolean).join(' · ') : null);
+	return [
+		{ label: 'Rotten Tomatoes critics', value: pct(r.rt_critics, r.rt_critics_label) },
+		{ label: 'Rotten Tomatoes audience', value: pct(r.rt_audience, r.rt_audience_label) },
+		{ label: 'IMDb rating', value: r.imdb != null ? `${r.imdb.toFixed(1)} / 10` : null }
+	];
+}
+
 export type WantStatus = 'available' | 'partial' | 'requested' | 'processing' | 'none';
 export type Title = {
 	tmdb_id: number; media_type: 'movie' | 'tv'; title: string; year: number | null; date: string | null; overview: string;
@@ -96,7 +123,7 @@ export type TitleDetail = Title & {
 	tagline: string; genres: string[]; runtime_min: number | null; official_rating: string | null; studios: string[]; status_text: string;
 	cast: { id: number; name: string; role: string; image: string | null }[]; crew: { role: string; names: string }[];
 	seasons: { number: number; name: string; episodes: number; date: string | null; status: WantStatus }[];
-	trailer_key: string | null; original_title: string | null; imdb_id: string | null;
+	trailer_key: string | null; original_title: string | null; imdb_id: string | null; external_ratings: ExternalRatings | null;
 };
 export type PersonCard = { id: number; name: string; image: string | null; department: string; known_for: string[] };
 export type SeerrPerson = {

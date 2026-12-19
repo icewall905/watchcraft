@@ -23,6 +23,7 @@ from ..db import session
 from ..models import Profile
 from . import cast
 from . import client as jf
+from . import seerr
 from . import trailer as trailer_cache
 from .models import JellyfinLink
 
@@ -398,6 +399,8 @@ def detail(item_id: str, pid: int = Depends(require_jellyfin)):
     out = jf.item(raw, _image_url(pid))
     if raw.get('Type') in ('Movie', 'Series', 'Episode'):
         _enrich_detail(link, raw, out)
+    if raw.get('Type') in ('Movie', 'Series'):
+        out['external_ratings'] = seerr.external_ratings('movie' if raw['Type'] == 'Movie' else 'tv', out.get('tmdb_id'))
     if raw.get('Type') == 'Movie':
         out['trailer'] = _movie_trailer(link, pid, item_id, raw)
         if out['trailer'] and 'video_id' in out['trailer']:

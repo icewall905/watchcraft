@@ -174,3 +174,28 @@ test('a library cast member opens their page with library titles and the online 
 	await expect(page.getByRole('heading', { name: 'In your library' })).toBeVisible();
 	await expect(page.getByRole('link', { name: /Elsewhere Film/ })).toHaveAttribute('href', '/jellyfin/title/movie/3');
 });
+
+test('title pages add Rotten Tomatoes and IMDb scores after TMDB and Jellyfin ratings', async ({ page }) => {
+	const ext = { rt_critics: 83, rt_critics_label: 'Certified Fresh', rt_audience: 85, rt_audience_label: 'Upright',
+		rt_url: null, imdb: 8.7, imdb_url: null };
+	await page.route(`**/api/jellyfin/items/${movieId}`, (route) => route.fulfill({ json: {
+		...item(movieId, 'Quiet Film', 'Movie'), critic_rating: 82, tmdb_id: 603, external_ratings: ext
+	} }));
+	await page.route(`**/api/jellyfin/items/${movieId}/similar`, (r) => r.fulfill({ json: { items: [] } }));
+	await freshPage(page, `/jellyfin/item/${movieId}`);
+	await expect(page.locator('.hero .facts')).toContainText('★ 7.4 · RT 83% · Audience 85% · IMDb 8.7');
+	const details = page.getByRole('region', { name: 'Details' });
+	await expect(details).toContainText('Critics’ score82%Community rating7.4 / 10Rotten Tomatoes critics83% · Certified Fresh');
+	await expect(details).toContainText('Rotten Tomatoes audience85% · UprightIMDb rating8.7 / 10');
+
+	await page.route('**/api/jellyfin/seerr/title/tv/7', (r) => r.fulfill({ json: {
+		...title(7, 'Far Show'), media_type: 'tv', rating: 7.9, tagline: '', genres: [], runtime_min: null, official_rating: null,
+		studios: [], status_text: '', cast: [], crew: [], seasons: [], trailer_key: null, original_title: 'Far Show', imdb_id: null,
+		external_ratings: { ...ext, rt_audience: null, rt_audience_label: null, imdb: null }
+	} }));
+	await page.route('**/api/jellyfin/seerr/title/tv/7/similar', (r) => r.fulfill({ json: { items: [] } }));
+	await freshPage(page, '/jellyfin/title/tv/7');
+	await expect(page.locator('.hero .facts')).toContainText('★ 7.9 · RT 83%');
+	await expect(page.locator('.hero .facts')).not.toContainText('IMDb');
+	await expect(page.locator('.details-section').filter({ hasText: 'Details' })).toContainText('TMDB rating7.9 / 10Rotten Tomatoes critics83% · Certified Fresh');
+});
