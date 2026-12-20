@@ -49,6 +49,25 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Stray cover track opens via lavf; projector decodes on the CPU when NVDEC is out of VRAM (`36aecaf`, 2026-12-20)
+
+- Deployed `e546488..36aecaf`: `048d515` (play response `stray_video`; hub-player and wc-mpv-bridge open such files
+  with `--demuxer=lavf`, Showman 7.0 s → 0.3 s to first frame) and `36aecaf` (players use `hwdec=nvdec` instead of
+  `nvdec,auto-safe`). No schema change; `android/` untouched → no app release.
+- Why `36aecaf`: on 2026-12-20 16:57 *Elf* (4K HEVC Main 10, 33 Mbps, DirectStream) froze after its first frame:
+  ComfyUI held the RTX 3060's VRAM, NVDEC failed with `CUDA_ERROR_OUT_OF_MEMORY`, and auto-safe then picked
+  `nvdec-copy`, which also needs VRAM. Plain `nvdec` falls back to the software decoder: the i3-12100 decodes that
+  file at 2.15x (ffmpeg) and mpv played 20 s in 20.8 s with CUDA hidden (148% CPU).
+- `048d515`'s first deploy attempt (2026-12-19) stopped after the source rsync and image build; by 2026-12-20 every
+  `watchcraft:*` image except `release-5d12884` had been pruned outside the deploy, `release-048d515` included.
+  Rebuilt from the prod source as `watchcraft:release-36aecaf`, import-checked; pin moved (`.bak` kept); four app
+  services recreated healthy; local (port 6646) and public `/api/health` 200, no tracebacks.
+- hub-player and wc-mpv-bridge installed to `~console` (sha256 match the commit); bridge restarted, hub-player was not
+  running (it picks up the new code at the next `bt-mode` launch).
+- Backups: `20261219-strayvideo-048d515` (source before 048d515) and `20261220-cpufallback-36aecaf` (players +
+  `rollback.sh`, `rollback.override.yaml` → `release-5d12884`). Pruned `20261219-pauseclear-e546488`,
+  `20261219-danish-5d12884`, `20261219-imdbtv-ab38feb` (manifest in the backups dir).
+
 ## Deployment record — Projector app: a reloaded film no longer opens paused (`e546488`, 2026-12-19)
 
 - Deployed `be2ecd0..e546488` (`scripts/projector/hub-player/hub-player` only; no image rebuild, no service
