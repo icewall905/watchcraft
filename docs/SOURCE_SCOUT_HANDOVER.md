@@ -49,6 +49,18 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Projector app shows the film instead of a stale page (`f78e00e`, 2026-12-20)
+
+- Deployed `36aecaf..f78e00e`: only `scripts/projector/hub-player/hub-player` changed. Installed to
+  `~console/.local/lib/hub-player/hub-player` (sha256 matches the commit) and restarted via `bt-mode`. No image rebuild,
+  no schema change; `android/` untouched → no app release.
+- Why: films played with sound behind a frozen picture of the play page (boot splash/gradient, spinner). Chromium
+  keeps an opaque page's pixels under a page that later turns see-through (`html.wc-native-video`); reproduced on Xvfb
+  with mpv drawing 120 frames per 5 s underneath. hub-player now sets the web view's background to alpha 1 and back
+  when the film layer comes on, which makes Chromium repaint the whole page. Verified on Xvfb with the real play page.
+- Diagnostics: the previous run's mpv log is kept as `hub-player-mpv.log.1`; `hub-player.log` records file load/end,
+  film layer on/off and frames drawn every 5 s while a film is on.
+
 ## Deployment record — Stray cover track opens via lavf; projector decodes on the CPU when NVDEC is out of VRAM (`36aecaf`, 2026-12-20)
 
 - Deployed `e546488..36aecaf`: `048d515` (play response `stray_video`; hub-player and wc-mpv-bridge open such files
