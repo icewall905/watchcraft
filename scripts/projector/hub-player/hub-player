@@ -32,7 +32,7 @@ import time
 from urllib.parse import urlsplit
 
 from PyQt6.QtCore import QByteArray, QObject, Qt, QTimer, QUrl, pyqtSignal, pyqtSlot
-from PyQt6.QtGui import QGuiApplication, QOpenGLContext
+from PyQt6.QtGui import QColor, QGuiApplication, QOpenGLContext
 from PyQt6.QtQml import QQmlApplicationEngine
 from PyQt6.QtQuick import QQuickWindow, QSGRendererInterface
 from PyQt6.QtWebChannel import QWebChannel
@@ -127,6 +127,8 @@ class Player(QObject):
         # NVDEC, else the CPU decoder (4K HEVC 10-bit runs at ~2x real time on this box). Not auto-safe: when other
         # GPU tenants (ComfyUI) hold the VRAM, NVDEC fails with CUDA_ERROR_OUT_OF_MEMORY and auto-safe's next pick,
         # nvdec-copy, also lives in VRAM and left 4K films frozen after the first frame.
+        if os.path.exists(LOG):  # keep the previous run's log: a restart after a failed film must not erase it
+            os.replace(LOG, LOG + '.1')
         self.m = mpv.MPV(
             vo='libmpv', hwdec=os.environ.get('HUB_PLAYER_HWDEC', 'nvdec'), idle='yes', keep_open='no', ytdl=False,
             config=False, load_scripts=False, osc=False, input_default_bindings=False, input_vo_keyboard=False,
@@ -151,6 +153,11 @@ class Player(QObject):
         timer = QTimer(self)
         timer.timeout.connect(self._flush)
         timer.start(250)
+        self.drawn = 0  # frames VideoLayer drew (render thread); logged every 5 s while a film is active
+        self._drawn_seen = 0
+        diag = QTimer(self)
+        diag.timeout.connect(self._diag)
+        diag.start(5000)
 
     @staticmethod
     def _blank() -> dict:
@@ -192,6 +199,7 @@ class Player(QObject):
                 if self._entry is None:
                     self._entry = ev.data.playlist_entry_id
         elif eid == mpv.MpvEventID.FILE_LOADED:
+            log('mpv: file loaded')
             with self._lock:
                 subs, self._subs = self._subs, []
             # Jellyfin's own subtitle files go in by name once the film is open; the page picks between them by URL.
@@ -203,6 +211,7 @@ class Player(QObject):
             self._set(active=True)
         elif eid == mpv.MpvEventID.END_FILE:
             d = ev.data
+            log(f'mpv: end of file {d.playlist_entry_id} (reason {d.reason}, error {d.error})')
             with self._lock:
                 mine = self._entry is not None and d.playlist_entry_id == self._entry
             if not mine:
@@ -225,7 +234,19 @@ class Player(QObject):
             now = self._st['active']
         self.active = now
         if now != was:
+            log(f'film layer {"on" if now else "off"}')
             self.activeChanged.emit(now)
+
+    def _diag(self) -> None:
+        """GUI thread, every 5 s while a film is active: is the window drawing it? (frames drawn, decoder, position)"""
+        if not self.active:
+            self._drawn_seen = self.drawn
+            return
+        n, self._drawn_seen = self.drawn - self._drawn_seen, self.drawn
+        with self._lock:
+            st = dict(self._st)
+        log(f'film: {n} frames drawn in 5 s, pos {st["position"]:.0f}s, paused {st["paused"]}, '
+            f'buffering {st["buffering"]}, hwdec {st["hwdec"] or "-"}, video {st["video"] or "-"}')
 
     # -- GUI thread
     def _flush(self) -> None:
@@ -419,6 +440,7 @@ class VideoLayer(QObject):
             self.ready.emit()
         if not self.player.active:
             return
+        self.player.drawn += 1
         dpr = self.win.effectiveDevicePixelRatio()
         self.win.beginExternalCommands()
         self.reset()
@@ -455,6 +477,14 @@ def main() -> None:
     channel = root.findChild(QWebChannel, 'channel')
     channel.registerObject('hubPlayer', PLAYER)
     layer = VideoLayer(root, PLAYER)  # noqa: F841 — lives as long as the window
+
+    def repaint_page(on: bool) -> None:
+        """Chromium keeps an opaque page's pixels (The Marquee, the splash) under a page that later turns see-through,
+        so the film played unseen behind them. Changing the view's own background makes it paint the whole page anew."""
+        if on:
+            web.setProperty('backgroundColor', QColor(0, 0, 0, 1))
+            QTimer.singleShot(100, lambda: web.setProperty('backgroundColor', QColor(0, 0, 0, 0)))
+    PLAYER.activeChanged.connect(repaint_page)
     app.aboutToQuit.connect(PLAYER.shutdown)
     log(f'hub-player {VERSION}: {START_URL}')
     code = app.exec()
