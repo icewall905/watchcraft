@@ -227,7 +227,7 @@ def play(body: dict, origin: str) -> dict:
         pass
     args = [
         'mpv', '--fs', '--force-window=immediate', '--idle=no', '--keep-open=no', '--ytdl=no',
-        '--hwdec=nvdec,auto-safe', '--vo=gpu-next',
+        '--hwdec=nvdec', '--vo=gpu-next',  # NVDEC, else CPU (see hub-player)
         '--audio-channels=7.1,5.1,stereo', '--cache=yes', '--demuxer-max-bytes=1GiB', '--demuxer-readahead-secs=60',
         '--x11-name=wc-mpv', f'--title={title}', f'--force-media-title={title}',
         f'--input-ipc-server={SOCK}', f'--log-file={LOG}', '--msg-level=all=warn',

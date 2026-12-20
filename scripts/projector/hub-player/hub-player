@@ -124,8 +124,11 @@ class Player(QObject):
     def __init__(self, page_url) -> None:
         super().__init__()
         self._page_url = page_url  # () -> the page's current URL; only its origin's media links play
+        # NVDEC, else the CPU decoder (4K HEVC 10-bit runs at ~2x real time on this box). Not auto-safe: when other
+        # GPU tenants (ComfyUI) hold the VRAM, NVDEC fails with CUDA_ERROR_OUT_OF_MEMORY and auto-safe's next pick,
+        # nvdec-copy, also lives in VRAM and left 4K films frozen after the first frame.
         self.m = mpv.MPV(
-            vo='libmpv', hwdec=os.environ.get('HUB_PLAYER_HWDEC', 'nvdec,auto-safe'), idle='yes', keep_open='no', ytdl=False,
+            vo='libmpv', hwdec=os.environ.get('HUB_PLAYER_HWDEC', 'nvdec'), idle='yes', keep_open='no', ytdl=False,
             config=False, load_scripts=False, osc=False, input_default_bindings=False, input_vo_keyboard=False,
             audio_channels='7.1,5.1,stereo', audio_client_name='The Hub',
             cache='yes', demuxer_max_bytes='1GiB', demuxer_readahead_secs=60,
