@@ -56,8 +56,8 @@
   (Statistics, Settings → Memory) can be focused and opened with OK (part of B-160).
 - Prod files matched `aeb6212` by sha256 before the rsync. Image `watchcraft:release-7b76d4a` built and import-checked;
   pin moved (`.bak` kept); four app services recreated healthy; local and public `/api/health` 200, no tracebacks.
-- Backup `20261225-remotesections-7b76d4a` (code only, `rollback.sh` → `release-aeb6212`). Nothing pruned: five deploy
-  backups on disk; `20261220-cpufallback-36aecaf` and `20261225-rowarrows-dbfdaee` are the next to go.
+- Backup `20261225-remotesections-7b76d4a` (code only, `rollback.sh` → `release-aeb6212`). Pruned backups
+  `20261220-cpufallback-36aecaf` and `20261225-rowarrows-dbfdaee` (manifest in the backups dir).
 
 ## Deployment record — AI model pickers reachable with the remote (`aeb6212`, 2026-12-25)
 
