@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { focusable } from '$lib/nav';
 	import type { LlmContextStats } from '$lib/types';
 	let { context }: { context: LlmContextStats } = $props();
 	const maximum = $derived(Math.max(1, ...context.hourly.map(h => Math.max(h.p95_input_tokens, h.average_input_tokens))));
@@ -26,7 +27,7 @@
 				{/each}
 				<polyline {points} fill="none" stroke="var(--ai)" stroke-width="3" />
 			</svg>
-			<details><summary>Hourly figures</summary><div class="scroll"><table><thead><tr><th>Hour</th><th>Requests</th><th>Average</th><th>P95</th><th>Largest</th></tr></thead><tbody>{#each context.hourly as h}<tr><th scope="row">{localHour(h.hour)}</th><td>{h.requests}</td><td>{h.average_input_tokens.toLocaleString()}</td><td>{h.p95_input_tokens.toLocaleString()}</td><td>{h.max_input_tokens.toLocaleString()}</td></tr>{/each}</tbody></table></div></details>
+			<details><summary use:focusable>Hourly figures</summary><div class="scroll"><table><thead><tr><th>Hour</th><th>Requests</th><th>Average</th><th>P95</th><th>Largest</th></tr></thead><tbody>{#each context.hourly as h}<tr><th scope="row">{localHour(h.hour)}</th><td>{h.requests}</td><td>{h.average_input_tokens.toLocaleString()}</td><td>{h.p95_input_tokens.toLocaleString()}</td><td>{h.max_input_tokens.toLocaleString()}</td></tr>{/each}</tbody></table></div></details>
 		{:else}<p class="small muted">Context trends will appear after the first successful AI request.</p>{/if}
 	</section>
 	<section>

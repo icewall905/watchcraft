@@ -365,22 +365,22 @@
 	</div>
 
 	{#if feed && tab !== 'set-aside'}
-		<details class="feed-filters"><summary>Filter your feed</summary>
+		<details class="feed-filters"><summary use:focusable>Filter your feed</summary>
 		<LiveFilter placeholder="Filter memes by words or tags…" label="Filter memes" count={loading ? null : total} />
 		<div class="filters">
-			<select class="input" aria-label="Community filter" value={page.url.searchParams.get('community') ?? ''} onchange={(e) => setParam('community', e.currentTarget.value)}>
+			<select class="input" use:focusable aria-label="Community filter" value={page.url.searchParams.get('community') ?? ''} onchange={(e) => setParam('community', e.currentTarget.value)}>
 				<option value="">All communities</option>
 				{#each communities as c}<option value={c.key}>{c.key} ({c.count})</option>{/each}
 			</select>
-			<select class="input" aria-label="Language filter" value={page.url.searchParams.get('language') ?? ''} onchange={(e) => setParam('language', e.currentTarget.value)}>
+			<select class="input" use:focusable aria-label="Language filter" value={page.url.searchParams.get('language') ?? ''} onchange={(e) => setParam('language', e.currentTarget.value)}>
 				<option value="">All languages</option>
 				{#each languages as l}<option value={l.key}>{l.key} ({l.count})</option>{/each}
 			</select>
-			<select class="input" aria-label="Topic filter" value={page.url.searchParams.get('topic') ?? ''} onchange={(e) => setParam('topic', e.currentTarget.value)}>
+			<select class="input" use:focusable aria-label="Topic filter" value={page.url.searchParams.get('topic') ?? ''} onchange={(e) => setParam('topic', e.currentTarget.value)}>
 				<option value="">All topics</option>
 				{#each topics as t}<option value={t.id}>{t.name}</option>{/each}
 			</select>
-			<select class="input" aria-label="Time range filter" value={page.url.searchParams.get('since') ?? ''} onchange={(e) => setParam('since', e.currentTarget.value)}>
+			<select class="input" use:focusable aria-label="Time range filter" value={page.url.searchParams.get('since') ?? ''} onchange={(e) => setParam('since', e.currentTarget.value)}>
 				{#each SINCE as [v, label]}{#if v || label === 'All time'}<option value={v}>{label}</option>{/if}{/each}
 			</select>
 			{#if page.url.searchParams.get('format_id')}

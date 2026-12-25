@@ -117,7 +117,7 @@
 			<div class="found" role="status">
 				{#if found.added.length}<p><b>Added:</b> {found.added.map((a) => `${a.name || a.url} (${a.memes} memes)`).join(', ')}. They are used from the next run.</p>
 				{:else}<p>No new working meme sources found.</p>{/if}
-				{#if found.skipped.length}<details><summary class="small muted">{found.skipped.length} suggestion{found.skipped.length === 1 ? '' : 's'} did not answer</summary><ul class="small muted">{#each found.skipped as k}<li>{k.url}: {k.reason}</li>{/each}</ul></details>{/if}
+				{#if found.skipped.length}<details><summary class="small muted" use:focusable>{found.skipped.length} suggestion{found.skipped.length === 1 ? '' : 's'} did not answer</summary><ul class="small muted">{#each found.skipped as k}<li>{k.url}: {k.reason}</li>{/each}</ul></details>{/if}
 				<button class="btn sm ghost" use:focusable onclick={() => (found = null)}>Dismiss</button>
 			</div>
 		{/if}

@@ -74,6 +74,16 @@ assert process(rt)
 	await expect(panel.getByText('Median input tokens', { exact: true })).toBeVisible();
 	await expect(panel.locator('.profile-context')).toContainText('Family');
 	await panel.screenshot({ path: '/tmp/bt-context-stats.png' });
+	// The hourly table opens with the remote.
+	await page.evaluate(() => localStorage.setItem('wc.remoteKeys', 'on'));
+	await page.reload();
+	const hourly = panel.getByText('Hourly figures', { exact: true });
+	await page.getByRole('link', { name: 'View core memory and consolidation settings' }).focus();
+	await page.keyboard.press('ArrowUp');
+	await expect(hourly).toBeFocused();
+	await page.keyboard.press('Enter');
+	await expect(hourly.locator('..').getByRole('columnheader', { name: 'Largest' })).toBeVisible();
+	await page.evaluate(() => localStorage.removeItem('wc.remoteKeys'));
 	await page.setViewportSize({ width: 390, height: 844 });
 	await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
