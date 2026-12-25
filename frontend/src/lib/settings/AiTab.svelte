@@ -364,7 +364,7 @@
 	<Slider label="Creativity" hint="Temperature. Low keeps verdicts consistent; higher gives more varied search ideas." bind:value={llm.value.temperature} min={0} max={1.5} step={0.05} format={(v) => v.toFixed(2)} />
 	{#if !connectionOnly && tasks.length}
 		<details class="routes">
-			<summary>Where each request goes</summary>
+			<summary use:focusable={{ group: 'llm-routes-head', id: 'llm-routes-head' }}>Where each request goes</summary>
 			<p class="small muted">Worker by default; the judge keeps the hard judgement calls. Both fall back to the judge's server when no worker is set.</p>
 			{#each routeSections as section (section)}
 				<h4>{section}</h4>

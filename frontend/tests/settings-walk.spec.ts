@@ -25,6 +25,13 @@ for (const tab of TABS) {
 	test(`settings tab "${tab}" is fully reachable by arrow keys`, async ({ page }) => {
 		await freshPage(page, `/settings?tab=${tab}`);
 		await page.waitForTimeout(1200);
+		// Controls inside closed sections count too, but each section must open with the remote's OK.
+		for (const summary of await page.locator('main details > summary').all()) {
+			if (await summary.evaluate((el) => (el.parentElement as HTMLDetailsElement).open)) continue;
+			await summary.focus();
+			await page.keyboard.press('Enter');
+			await expect(summary.locator('..')).toHaveJSProperty('open', true);
+		}
 		// Tag every usable focusable on the page except the top bar.
 		const total = await page.evaluate(() => {
 			let i = 0;
@@ -91,4 +98,22 @@ test('settings: Down at the end of content stays in content; focusing a side tab
 	await expect(page).toHaveURL(/tab=extras/);
 	await page.keyboard.press('Enter');
 	await expect(page).not.toHaveURL(/tab=extras/);
+});
+
+test('AI tab: the per-task model pickers open and change with the remote alone', async ({ page }) => {
+	await freshPage(page, '/settings?tab=ai');
+	const summary = page.getByText('Where each request goes');
+	await expect(summary).toBeVisible();
+	await page.getByRole('slider', { name: 'Creativity' }).focus();
+	await page.keyboard.press('ArrowDown');
+	await expect(summary).toBeFocused();
+	await page.keyboard.press('Enter');
+	await page.keyboard.press('ArrowDown');
+	const picker = page.locator('details.routes button.select:focus');
+	await expect(picker).toHaveCount(1);
+	await page.keyboard.press('Enter');
+	await expect(page.getByRole('listbox')).toBeVisible();
+	await page.keyboard.press('Backspace');
+	await expect(page.getByRole('listbox')).toHaveCount(0);
+	await expect(picker).toHaveCount(1);
 });
