@@ -49,6 +49,17 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — AI model pickers reachable with the remote (`aeb6212`, 2026-12-25)
+
+- Deployed `bfa1699..aeb6212` (frontend `AiTab.svelte` + `settings-walk.spec.ts`; no schema change; `android/`
+  untouched → no app release). The heading of Settings → AI → *Where each request goes* can now be focused and opened
+  with OK, so the per-task model pickers inside are reachable with arrow keys (B-159).
+- Prod files matched `bfa1699` by sha256 before the rsync. Image `watchcraft:release-aeb6212` built and import-checked;
+  pin moved (`.bak` kept); four app services recreated healthy; local and public `/api/health` 200, no tracebacks; the
+  public bundle contains the change.
+- Backup `20261225-aipickers-aeb6212` (code only, `rollback.sh` → `release-bfa1699`). Nothing pruned: four deploy
+  backups on disk, `20261220-cpufallback-36aecaf` is the next to go.
+
 ## Deployment record — Sidebar headings work with remote keys (`bfa1699`, 2026-12-25)
 
 - Deployed `dbfdaee..bfa1699` (frontend `Sidebar.svelte` + `smoke.spec.ts`; no schema change; `android/` untouched → no
