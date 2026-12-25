@@ -106,7 +106,8 @@
 			{#each sections as sec}
 				<section class:quiet={sec.quiet}>
 					{#if !compact}
-						<button class="sec-head" aria-expanded={!collapsed.includes(sec.key)} onclick={() => toggleGroup(sec.key)}>
+						<button class="sec-head" aria-expanded={!collapsed.includes(sec.key)} onclick={() => toggleGroup(sec.key)}
+							use:focusable={{ group: 'sidebar', id: `sidebar-sec-${sec.key}`, scroll: 'nearest' }}>
 							<span>{sec.title}</span><Icon name={collapsed.includes(sec.key) ? 'next' : 'down'} size=".8em" />
 						</button>
 					{:else}<hr />{/if}
@@ -124,7 +125,8 @@
 			{/each}
 			{#if pinned.length && !compact}
 				<section>
-					<button class="sec-head" aria-expanded={!collapsed.includes('pinned')} onclick={() => toggleGroup('pinned')}>
+					<button class="sec-head" aria-expanded={!collapsed.includes('pinned')} onclick={() => toggleGroup('pinned')}
+							use:focusable={{ group: 'sidebar', id: 'sidebar-sec-pinned', scroll: 'nearest' }}>
 						<span>Pinned</span><Icon name={collapsed.includes('pinned') ? 'next' : 'down'} size=".8em" />
 					</button>
 					{#if !collapsed.includes('pinned')}

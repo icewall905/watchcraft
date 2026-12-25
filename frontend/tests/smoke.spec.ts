@@ -7,6 +7,16 @@ test.beforeEach(async ({ page }) => { await remoteKeys(page); }); // remote-key 
 mkdirSync('screenshots', { recursive: true });
 
 const ROWS = ['1234567890', 'abcdefghij', 'klmnopqrst', "uvwxyz-'.?"];
+/** Press Left until focus is in the sidebar, whatever its entries are called. */
+async function toSidebar(page: Page) {
+	const inside = () => page.evaluate(() => !!document.activeElement?.closest('aside.sidebar'));
+	for (let i = 0; i < 25 && !(await inside()); i++) {
+		await page.keyboard.press('ArrowLeft');
+		await page.waitForTimeout(60);
+	}
+	expect(await inside(), `focus is on "${await focused(page)}"`).toBe(true);
+}
+
 /** Type with the on-screen keyboard. Assumes focus starts on "a" (OSK autofocus). */
 async function oskType(page: Page, text: string) {
 	await expect(page.getByRole('dialog', { name: /./ }).locator('.kb')).toBeVisible();
@@ -74,8 +84,8 @@ test('keyboard-only smoke', async ({ page, request }) => {
 	await expect(page.getByRole('heading', { name: "Who's watching?" })).toHaveCount(0);
 
 	// --- category via Settings.
-	await moveUntil(page, 'ArrowLeft', /^(TV|Subscriptions|Discover|Settings)(?:\s|$)/);
-	await moveUntil(page, 'ArrowDown', /^Settings(?: Settings)?$/);
+	await toSidebar(page);
+	await moveUntil(page, 'ArrowDown', /^Settings(?: Settings)?$/, 40);
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(/\/settings/);
 	await page.waitForTimeout(300);
@@ -100,8 +110,10 @@ test('keyboard-only smoke', async ({ page, request }) => {
 	await page.screenshot({ path: 'screenshots/settings-categories-1920.png' });
 
 	// --- Agent page, toggle pause.
-	await moveUntil(page, 'ArrowLeft', /^(TV|Subscriptions|Discover|News|Knowledge|Library|Briefings|Alerts|Research|Curators|Sources|Video AI|Statistics|Settings)(?:\s|$)/);
-	await moveUntil(page, 'ArrowUp', /^TV(?: TV)?$/);
+	await toSidebar(page);
+	// Workshop starts collapsed; open it to reach Video AI.
+	await moveUntil(page, 'ArrowDown', /^Workshop/, 40);
+	await page.keyboard.press('Enter');
 	await moveUntil(page, 'ArrowDown', /^Video AI(?: Video AI)?$/);
 	await page.keyboard.press('Enter');
 	await expect(page).toHaveURL(/\/agent/);
