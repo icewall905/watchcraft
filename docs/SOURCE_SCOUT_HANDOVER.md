@@ -49,6 +49,18 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Arrow buttons on sideways rows (`dbfdaee`, 2026-12-25)
+
+- Deployed `f78e00e..dbfdaee` (frontend `Row.svelte` + a browser test; no schema change; `android/` untouched → no app
+  release). Rows on The Screen and The Marquee had a hidden scrollbar and no mouse control, so a mouse only reached the
+  first cards; they now show left/right arrows (hidden on touch, and with a remote until a mouse is over the row).
+- Prod `Row.svelte` matched `f78e00e` by sha256 before the rsync. Image `watchcraft:release-dbfdaee` built and
+  import-checked; pin moved (`.bak` kept); four app services recreated healthy; local and public `/api/health` 200, no
+  tracebacks; the public bundle contains the arrows.
+- Browser tests pass except `smoke.spec.ts` keyboard-only, which fails the same way without this change (B-052).
+- Backup `20261225-rowarrows-dbfdaee` (code only, `rollback.sh` → `release-36aecaf`). Three deploy backups on disk, so
+  nothing pruned.
+
 ## Deployment record — Projector app shows the film instead of a stale page (`f78e00e`, 2026-12-20)
 
 - Deployed `36aecaf..f78e00e`: only `scripts/projector/hub-player/hub-player` changed. Installed to
