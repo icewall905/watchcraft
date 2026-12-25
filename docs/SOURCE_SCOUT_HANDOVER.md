@@ -49,6 +49,17 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Sidebar headings work with remote keys (`bfa1699`, 2026-12-25)
+
+- Deployed `dbfdaee..bfa1699` (frontend `Sidebar.svelte` + `smoke.spec.ts`; no schema change; `android/` untouched → no
+  app release). With remote keys on in the desktop layout, section headings can now be focused: collapsed sections open,
+  and Left from Settings → Playlists reaches the sidebar (B-052).
+- Prod files matched `dbfdaee` by sha256 before the rsync. Image `watchcraft:release-bfa1699` built and import-checked;
+  pin moved (`.bak` kept); four app services recreated healthy; local and public `/api/health` 200, no tracebacks; the
+  public bundle contains the change.
+- Backup `20261225-sidebarkeys-bfa1699` (code only, `rollback.sh` → `release-dbfdaee`). Pruned backup
+  `20261219-strayvideo-048d515` (manifest in the backups dir).
+
 ## Deployment record — Arrow buttons on sideways rows (`dbfdaee`, 2026-12-25)
 
 - Deployed `f78e00e..dbfdaee` (frontend `Row.svelte` + a browser test; no schema change; `android/` untouched → no app
