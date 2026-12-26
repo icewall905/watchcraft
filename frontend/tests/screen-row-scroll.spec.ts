@@ -30,12 +30,31 @@ test('mouse: arrows reach the last video of a playlist and back', async ({ page 
 	await page.screenshot({ path: 'test-results/row-scroll.png' });
 });
 
-test('remote: Right moves through the row and scrolls it', async ({ page }) => {
-	await remoteKeys(page);
-	await freshPage(page, '/tv');
-	await row(page).locator('a.hit').first().focus();
-	for (let i = 0; i < 10; i++) { await page.keyboard.press('ArrowRight'); await page.waitForTimeout(60); }
-	expect(await left(page)).toBeGreaterThan(500);
-	await expect(row(page).locator('a.hit').nth(10)).toBeFocused();
-	await expect(row(page).locator('a.hit').nth(10)).toBeInViewport();
-});
+// The projector and TV run with animations on; the other specs turn them off.
+for (const [name, motion, gap] of [['step by step', 'no-preference', 600], ['held down', 'no-preference', 90], ['without animations', 'reduce', 60]] as const) {
+	test(`remote: the row follows the focus (${name})`, async ({ page }) => {
+		await page.emulateMedia({ reducedMotion: motion });
+		await remoteKeys(page);
+		await page.addInitScript(() => {
+			// Chromium 122 (projector) ignores a smooth scrollIntoView inside a row when the page need not move.
+			const native = Element.prototype.scrollIntoView;
+			Element.prototype.scrollIntoView = function (o) {
+				if (typeof o === 'object' && o.behavior === 'smooth' && this.closest('[data-nav-row]') && !this.matches('[data-nav-row]')) return;
+				native.call(this, o);
+			};
+		});
+		await freshPage(page, '/tv');
+		await row(page).locator('a.hit').first().focus();
+		for (let i = 1; i <= 10; i++) {
+			await page.keyboard.press('ArrowRight');
+			await page.waitForTimeout(gap);
+			const card = row(page).locator('a.hit').nth(i);
+			await expect(card).toBeFocused();
+			// The first press may still be animating; from then on the focused card is on screen at every step.
+			if (i > 1) expect(await card.evaluate((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }), `card ${i}`).toBe(true);
+		}
+		expect(await left(page)).toBeGreaterThan(500);
+		for (let i = 9; i >= 0; i--) { await page.keyboard.press('ArrowLeft'); await page.waitForTimeout(gap); }
+		await expect.poll(() => left(page)).toBe(0);
+	});
+}

@@ -81,6 +81,46 @@ function prefersReducedMotion() {
 	return typeof matchMedia !== 'undefined' && matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+/** The closest ancestor (below the page itself) that has something to scroll. */
+function scrollBox(el: HTMLElement): HTMLElement | null {
+	for (let p = el.parentElement; p && p !== document.body; p = p.parentElement) {
+		const wide = p.scrollWidth > p.clientWidth + 1;
+		const tall = p.scrollHeight > p.clientHeight + 1;
+		if (!wide && !tall) continue;
+		const cs = getComputedStyle(p);
+		if ((wide && /auto|scroll/.test(cs.overflowX)) || (tall && /auto|scroll/.test(cs.overflowY))) return p;
+	}
+	return null;
+}
+
+/**
+ * Scroll `el` into view, one scroll box at a time. A single smooth scrollIntoView over nested boxes is not
+ * reliable: Chromium 122 (the projector's Qt WebEngine) drops the inner scroll when the page itself does not
+ * have to move, so a row stayed put while the focus walked off screen.
+ */
+function reveal(el: HTMLElement, block: 'center' | 'nearest', behavior: 'auto' | 'smooth') {
+	const box = scrollBox(el);
+	if (!box) return el.scrollIntoView({ block, inline: 'center', behavior });
+	// A box taller than the screen cannot be placed as a whole: let the browser do every level at once, unanimated.
+	if (box.clientHeight > window.innerHeight) return el.scrollIntoView({ block, inline: 'center', behavior: 'auto' });
+	const r = el.getBoundingClientRect();
+	const b = box.getBoundingClientRect();
+	const top = b.top + box.clientTop;
+	const cs = getComputedStyle(box);
+	const above = top + (parseFloat(cs.scrollPaddingTop) || 0) - r.top;
+	const below = r.bottom - (top + box.clientHeight - (parseFloat(cs.scrollPaddingBottom) || 0));
+	let dy = 0;
+	if (block === 'center') dy = r.top + r.height / 2 - (top + box.clientHeight / 2);
+	else if (above > 0) dy = -above;
+	else if (below > 0) dy = Math.min(below, -above);
+	box.scrollTo({
+		left: box.scrollLeft + r.left + r.width / 2 - (b.left + box.clientLeft + box.clientWidth / 2),
+		top: box.scrollTop + dy,
+		behavior
+	});
+	reveal(box, block, behavior);
+}
+
 export function isTextInput(el: Element | null): el is HTMLInputElement | HTMLTextAreaElement {
 	if (!el) return false;
 	if (el instanceof HTMLTextAreaElement) return true;
@@ -114,6 +154,7 @@ class NavEngine {
 	private routeGen = 0;
 	private physicallyTyped = new WeakSet<HTMLElement>();
 	private lastMove = 0;
+	private lastReveal = 0;
 	private installed = false;
 	/**
 	 * Remote-control behaviour (TV mode): arrows move focus between controls, Enter/Space activate them and
@@ -367,7 +408,11 @@ class NavEngine {
 		// Rows and grids of cards scroll to the centre (10-foot browsing); everything else just into view.
 		const mode = entry?.opts.scroll ?? (!this.scopeOf(el) && el.closest('[data-nav-row],[data-nav-center]') ? 'center' : 'nearest');
 		if (mode === 'none' || el.closest('[data-nav-noscroll]')) return;
-		el.scrollIntoView({ block: mode, inline: 'center', behavior: prefersReducedMotion() ? 'auto' : 'smooth' });
+		// Quick or held presses jump: a smooth scroll restarted on every press falls behind the focus.
+		const now = performance.now();
+		const quick = now - this.lastReveal < 300;
+		this.lastReveal = now;
+		reveal(el, mode, quick || prefersReducedMotion() ? 'auto' : 'smooth');
 	}
 
 	private queueEnsure(force = false) {
