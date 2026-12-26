@@ -49,6 +49,22 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Rows follow the remote's focus on the projector (`bf26846`, 2026-12-26)
+
+- Deployed `7b76d4a..bf26846` (frontend `nav/engine.ts` + a browser test; no schema change; `android/` untouched → no
+  app release).
+- Why: on the projector the focus walked off screen while the row stayed at scroll 0. Its browser (hub-player, Qt
+  WebEngine 6.8.2 = Chromium 122) drops the inner, sideways part of a smooth `scrollIntoView` when the page itself does
+  not have to move. Desktop Chrome does not, so the browser tests never showed it. The nav engine now scrolls each box
+  on its own, and jumps without animation while presses come quickly.
+- Reproduced on the projector before the fix and in the same Qt WebEngine version on the workstation before and after;
+  accepted by the user on the projector after the deploy.
+- To debug the page inside hub-player: start it as `console` with `QTWEBENGINE_REMOTE_DEBUGGING=127.0.0.1:9334`.
+- Prod files matched `7b76d4a` by sha256 before the rsync. Image `watchcraft:release-bf26846` built and import-checked;
+  pin moved (`.bak` kept); four app services recreated healthy; local and public `/api/health` 200, no tracebacks.
+- Backup `20261226-rowfollow-bf26846` (code only, `rollback.sh` → `release-7b76d4a`). Nothing pruned: four deploy
+  backups on disk, `20261225-sidebarkeys-bfa1699` is the next to go.
+
 ## Deployment record — Closed sections open with the remote (`7b76d4a`, 2026-12-25)
 
 - Deployed `aeb6212..7b76d4a` (frontend `ContextCharts.svelte`, curator and memes pages + tests; no schema change;
