@@ -49,6 +49,21 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Newest videos open The Screen (`bf91027`, 2026-12-27)
+
+- Deployed `60b2a9d..bf91027` (frontend and backend; no schema change). `android/` changed → app release 0.2.9 (code 41).
+- `GET /api/feed/latest`: up to 12 of the newest accepted videos over all of a profile's playlists, at most 3 per playlist
+  first, without watched, disliked, dismissed or short ones. `LatestShowcase.svelte` replaces the single recommended video;
+  the app shows the same row from the same endpoint and falls back to its old top pick on a server without it.
+- Watched videos leave the lists: Back drops them from the restored list (`backCache.ts`), and a video counts as watched from
+  92 %, or in its last 30 s once past 80 % (`_finish_line`). Hand-picked playlists keep them.
+- Checked by `screen-latest`, `watched-leaves`, the full backend suite (1783) and Android unit tests (611), in the
+  projector's Qt WebEngine version on the workstation, and in an Android emulator in TV mode. Not yet on the projector or a TV.
+- Prod files matched `60b2a9d` by sha256 before the rsync. Image `watchcraft:release-bf91027` built and import-checked; pin
+  moved (`.bak` kept); four app services recreated healthy; local and public `/api/health` 200, no tracebacks.
+- Backup `20261227-latest-bf91027` (code only, `rollback.sh` → `release-60b2a9d`). Pruned `20261225-remotesections-7b76d4a`
+  and the image tag `release-bf26846`; three deploy backups left.
+
 ## Deployment record — Drop-down menus by remote (`60b2a9d`, 2026-12-27)
 
 - Deployed `bf26846..60b2a9d` (frontend only; no schema change; `android/` untouched → no app release).
