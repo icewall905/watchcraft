@@ -169,6 +169,8 @@ class NavEngine {
 	backFallback: () => void = () => history.back();
 	/** Opens the on-screen keyboard for a text input. */
 	oskOpener: ((el: HTMLInputElement | HTMLTextAreaElement, label?: string) => void) | null = null;
+	/** Opens the app's own option list for a native <select>. */
+	selectOpener: ((el: HTMLSelectElement) => void) | null = null;
 
 	install() {
 		if (this.installed || typeof window === 'undefined') return;
@@ -630,6 +632,7 @@ class NavEngine {
 			else if (el instanceof HTMLInputElement) el.form?.requestSubmit();
 			return;
 		}
+		if (el instanceof HTMLSelectElement && this.selectOpener) return this.selectOpener(el);
 		el.click();
 	}
 

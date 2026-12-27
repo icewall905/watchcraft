@@ -312,7 +312,7 @@
 					<h2>Collections</h2>
 					<div class="hstack">{#each itemCols as c}<span class="chip">{c.name} <button class="x" aria-label={`Remove from ${c.name}`} use:focusable onclick={() => rmCol(c.id)}>×</button></span>{/each}</div>
 					<div class="hstack">
-						<select class="input" bind:value={pickCol} aria-label="Collection">
+						<select use:focusable class="input" bind:value={pickCol} aria-label="Collection">
 							<option value="">Add to collection…</option>
 							{#each collections.filter((c) => !item!.collections.includes(c.id)) as c}<option value={c.id}>{c.name}</option>{/each}
 						</select>
@@ -324,7 +324,7 @@
 				<section class="box">
 					<h2>Knowledge topic</h2>
 					<div class="hstack">
-						<select class="input" bind:value={pickTopic} aria-label="Knowledge topic">
+						<select use:focusable class="input" bind:value={pickTopic} aria-label="Knowledge topic">
 							<option value="">Add to topic…</option>
 							{#each topics as t}<option value={t.id}>{t.name}</option>{/each}
 						</select>

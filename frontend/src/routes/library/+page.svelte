@@ -299,7 +299,7 @@
 						{#if colId}
 							<button class="btn ghost" use:focusable onclick={() => removeFrom(item)}>Remove from collection</button>
 						{:else if collections.length}
-							<select class="input addc" aria-label={`Add "${item.title}" to collection`} value="" onchange={(e) => { addTo(item, Number(e.currentTarget.value)); e.currentTarget.value = ''; }}>
+							<select use:focusable class="input addc" aria-label={`Add "${item.title}" to collection`} value="" onchange={(e) => { addTo(item, Number(e.currentTarget.value)); e.currentTarget.value = ''; }}>
 								<option value="">Add to collection…</option>
 								{#each collections as c}<option value={c.id}>{c.name}</option>{/each}
 							</select>

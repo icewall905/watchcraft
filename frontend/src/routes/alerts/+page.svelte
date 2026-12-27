@@ -63,8 +63,8 @@
 		{/each}
 	</div>
 	<div class="filters" aria-label="Alert filters">
-		<label>Severity <select bind:value={severityFilter} onchange={applyFilters}><option value="">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option><option value="info">Info</option></select></label>
-		<label>Curator <select bind:value={curatorFilter} onchange={applyFilters}><option value="">All curators</option>{#each Object.entries(curatorNames) as [id, name]}<option value={id}>{name}</option>{/each}</select></label>
+		<label>Severity <select use:focusable bind:value={severityFilter} onchange={applyFilters}><option value="">All severities</option><option value="critical">Critical</option><option value="high">High</option><option value="medium">Medium</option><option value="low">Low</option><option value="info">Info</option></select></label>
+		<label>Curator <select use:focusable bind:value={curatorFilter} onchange={applyFilters}><option value="">All curators</option>{#each Object.entries(curatorNames) as [id, name]}<option value={id}>{name}</option>{/each}</select></label>
 	</div>
 
 	{#if error}<ErrorBox message={error} onretry={load} />{/if}

@@ -1,6 +1,6 @@
 <script lang="ts" generics="T extends string | number">
 	import { focusable } from '$lib/nav';
-	import Modal from '../Modal.svelte';
+	import OptionsDialog from './OptionsDialog.svelte';
 
 	interface Props {
 		value: T;
@@ -32,22 +32,12 @@
 </button>
 
 {#if open}
-	<Modal title={label} size="sm" portal onClose={() => (open = false)}>
-		<div class="opts" role="listbox">
-			{#each options as o}
-				<button
-					class="opt"
-					role="option"
-					aria-selected={o.value === value}
-					class:sel={o.value === value}
-					use:focusable={{ autofocus: o.value === value, onSelect: () => pick(o.value) }}
-				>
-					<span>{o.label}</span>
-					{#if o.hint}<span class="hint">{o.hint}</span>{/if}
-				</button>
-			{/each}
-		</div>
-	</Modal>
+	<OptionsDialog
+		title={label}
+		options={options.map((o) => ({ label: o.label, hint: o.hint, selected: o.value === value }))}
+		onPick={(i) => pick(options[i].value)}
+		onClose={() => (open = false)}
+	/>
 {/if}
 
 <style>
@@ -85,27 +75,5 @@
 	}
 	.chev {
 		color: var(--muted);
-	}
-	.opts {
-		display: grid;
-		gap: 0.4rem;
-	}
-	.opt {
-		--focus-scale: 1.03;
-		display: grid;
-		text-align: left;
-		gap: 0.1rem;
-		padding: 0.75rem 1rem;
-		border-radius: var(--r-md);
-		border: 1px solid var(--line);
-		background: rgba(255, 255, 255, 0.04);
-		cursor: pointer;
-		font-weight: 600;
-	}
-	.opt.sel {
-		border-color: var(--accent);
-	}
-	.opt:hover {
-		background: rgba(255, 255, 255, 0.09);
 	}
 </style>

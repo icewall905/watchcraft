@@ -18,6 +18,7 @@
 	import CommandPalette from '$lib/components/CommandPalette.svelte';
 	import TopBar from '$lib/components/TopBar.svelte';
 	import Toasts from '$lib/components/Toasts.svelte';
+	import SelectOverlay from '$lib/components/SelectOverlay.svelte';
 	import OskOverlay from '$lib/components/OskOverlay.svelte';
 	import FeedbackDialog from '$lib/components/FeedbackDialog.svelte';
 	import AddToCategory from '$lib/components/AddToCategory.svelte';
@@ -156,6 +157,7 @@
 	{/if}
 {/if}
 {#if session.unlocking}<ProfilePin profile={session.unlocking} />{/if}
+<SelectOverlay />
 <OskOverlay />
 <Toasts />
 

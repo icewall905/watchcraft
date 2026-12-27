@@ -191,27 +191,27 @@
 	<header><h1>Find</h1><p class="muted">Search everything The Hub has collected, or look live on the web.</p></header>
 
 	<search class="bar">
-		<input class="input big" type="search" bind:value={q} placeholder="Search items, videos, curators, topics…" aria-label="Search" autocomplete="off" />
+		<input use:focusable class="input big" type="search" bind:value={q} placeholder="Search items, videos, curators, topics…" aria-label="Search" autocomplete="off" />
 		<VoiceSearch onresult={(text) => q = text} />
-		<select class="input sel" bind:value={type} aria-label="Type">
+		<select use:focusable class="input sel" bind:value={type} aria-label="Type">
 			<option value="">All types</option>
 			{#each reg?.types ?? [] as t}<option value={t.key}>{t.label}</option>{/each}
 		</select>
-		<select class="input sel" bind:value={scope} aria-label="Scope">
+		<select use:focusable class="input sel" bind:value={scope} aria-label="Scope">
 			<option value="all">Everywhere</option>
 			<option value="library">Library</option>
 			<option value="knowledge">Knowledge</option>
 		</select>
 	</search>
 	<div class="filters" aria-label="Search filters">
-		<select class="input sel" bind:value={curator} aria-label="Curator"><option value="">Any curator</option>{#each curators as c}<option value={c.id}>{c.name}</option>{/each}</select>
-		<select class="input sel" bind:value={source} aria-label="Source"><option value="">Any source</option>{#each sources as s}<option value={s.id}>{s.name}</option>{/each}</select>
-		<select class="input sel" bind:value={topic} aria-label="Topic"><option value="">Any topic</option>{#each topics as t}<option value={t.id}>{t.name}</option>{/each}</select>
-		<select class="input sel" bind:value={filterState} aria-label="Saved and read state"><option value="any">Any state</option><option value="saved">Saved</option><option value="unread">Unread</option></select>
-		<select class="input sel" bind:value={sort} aria-label="Sort"><option value="relevance">Relevance</option><option value="newest">Newest</option></select>
-		<select class="input sel" bind:value={days} aria-label="Date"><option value="">Any time</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
-		<select class="input sel" bind:value={minScore} aria-label="Minimum relevance"><option value="">Any relevance</option><option value="0.3">30+</option><option value="0.5">50+</option><option value="0.7">70+</option><option value="0.9">90+</option></select>
-		<input class="input tags" bind:value={tags} placeholder="Tags (comma separated)" aria-label="Tags" />
+		<select use:focusable class="input sel" bind:value={curator} aria-label="Curator"><option value="">Any curator</option>{#each curators as c}<option value={c.id}>{c.name}</option>{/each}</select>
+		<select use:focusable class="input sel" bind:value={source} aria-label="Source"><option value="">Any source</option>{#each sources as s}<option value={s.id}>{s.name}</option>{/each}</select>
+		<select use:focusable class="input sel" bind:value={topic} aria-label="Topic"><option value="">Any topic</option>{#each topics as t}<option value={t.id}>{t.name}</option>{/each}</select>
+		<select use:focusable class="input sel" bind:value={filterState} aria-label="Saved and read state"><option value="any">Any state</option><option value="saved">Saved</option><option value="unread">Unread</option></select>
+		<select use:focusable class="input sel" bind:value={sort} aria-label="Sort"><option value="relevance">Relevance</option><option value="newest">Newest</option></select>
+		<select use:focusable class="input sel" bind:value={days} aria-label="Date"><option value="">Any time</option><option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option></select>
+		<select use:focusable class="input sel" bind:value={minScore} aria-label="Minimum relevance"><option value="">Any relevance</option><option value="0.3">30+</option><option value="0.5">50+</option><option value="0.7">70+</option><option value="0.9">90+</option></select>
+		<input use:focusable class="input tags" bind:value={tags} placeholder="Tags (comma separated)" aria-label="Tags" />
 		{#if type || curator || source || topic || tags || filterState !== 'any' || sort !== 'relevance' || days || minScore}<button class="btn ghost" use:focusable onclick={clearFilters}>Clear filters</button>{/if}
 	</div>
 

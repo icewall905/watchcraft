@@ -403,7 +403,7 @@
 			<input class="input follow" bind:value={follow} placeholder="Topic or keywords, comma separated" aria-label="Topic to follow" maxlength="100" />
 			<button class="btn" disabled={!follow.trim() || following} use:focusable>Follow topic</button>
 			{#if publishers.length}
-				<select class="input pub" bind:value={publisher} aria-label="Publisher" onchange={() => (shown = step)}>
+				<select use:focusable class="input pub" bind:value={publisher} aria-label="Publisher" onchange={() => (shown = step)}>
 					<option value="">All publishers</option>
 					{#each publishers as p}<option value={p}>{p}</option>{/each}
 				</select>

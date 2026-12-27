@@ -44,28 +44,28 @@
 	<div class="panel" id="wc-filter-panel">
 		{#if show('type')}
 			<label><span>Type</span>
-				<select class="input" value={p.get('type') ?? ''} onchange={(e) => set('type', e.currentTarget.value)}>
+				<select use:focusable class="input" value={p.get('type') ?? ''} onchange={(e) => set('type', e.currentTarget.value)}>
 					<option value="">All types</option>
 					{#each reg?.types ?? [] as t}<option value={t.key}>{t.label}</option>{/each}
 				</select></label>
 		{/if}
 		{#if show('provider')}
 			<label><span>Provider</span>
-				<select class="input" value={p.get('provider') ?? ''} onchange={(e) => set('provider', e.currentTarget.value)}>
+				<select use:focusable class="input" value={p.get('provider') ?? ''} onchange={(e) => set('provider', e.currentTarget.value)}>
 					<option value="">Any provider</option>
 					{#each reg?.providers ?? [] as pr}<option value={pr.key}>{pr.label}</option>{/each}
 				</select></label>
 		{/if}
 		{#if show('curator')}
 			<label><span>Curator</span>
-				<select class="input" value={p.get('curator') ?? ''} onchange={(e) => set('curator', e.currentTarget.value)}>
+				<select use:focusable class="input" value={p.get('curator') ?? ''} onchange={(e) => set('curator', e.currentTarget.value)}>
 					<option value="">Any curator</option>
 					{#each curators as c}<option value={c.id}>{c.name}</option>{/each}
 				</select></label>
 		{/if}
 		{#if show('since')}
 			<label><span>Found</span>
-				<select class="input" value={p.get('since') ?? ''} onchange={(e) => set('since', e.currentTarget.value)}>
+				<select use:focusable class="input" value={p.get('since') ?? ''} onchange={(e) => set('since', e.currentTarget.value)}>
 					<option value="">Any time</option>
 					<option value="1">Last 24 hours</option>
 					<option value="7">Last 7 days</option>
@@ -74,7 +74,7 @@
 		{/if}
 		{#if show('min_score')}
 			<label><span>Min relevance</span>
-				<select class="input" value={p.get('min_score') ?? ''} onchange={(e) => set('min_score', e.currentTarget.value)}>
+				<select use:focusable class="input" value={p.get('min_score') ?? ''} onchange={(e) => set('min_score', e.currentTarget.value)}>
 					<option value="">Any</option>
 					<option value="0.3">30+</option>
 					<option value="0.5">50+</option>
@@ -84,7 +84,7 @@
 		{/if}
 		{#if show('sort')}
 			<label><span>Sort</span>
-				<select class="input" value={p.get('sort') ?? defaultSort} onchange={(e) => set('sort', e.currentTarget.value === defaultSort ? '' : e.currentTarget.value)}>
+				<select use:focusable class="input" value={p.get('sort') ?? defaultSort} onchange={(e) => set('sort', e.currentTarget.value === defaultSort ? '' : e.currentTarget.value)}>
 					<option value="best">Curator selection</option>
 					<option value="newest">Newest found</option>
 					<option value="published">Newest published</option>
