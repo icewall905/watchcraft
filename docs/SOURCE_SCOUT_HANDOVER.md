@@ -49,6 +49,18 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Scout Report preview back on home (`e21ff61`, 2026-12-27)
+
+- Deployed `bf91027..e21ff61` (frontend only; no schema change; `android/` untouched → no app release).
+- `ScoutReportPreview` is drawn on The Screen again, next to the Today card. `28a6eaa` had dropped it while the setting
+  "Show a Scout Report preview on home" stayed. Off by default; no profile had it on at the deploy.
+- Browser tests brought up to date: `board-learned`, `scout-report`, `shelf-status`, `today`. Those and the other home-page
+  specs pass; the full browser suite was not repeated.
+- Prod files matched `bf91027` by sha256 before the rsync. Image `watchcraft:release-e21ff61` built and import-checked; pin
+  moved (`.bak` kept); four app services recreated healthy; local and public `/api/health` 200, no tracebacks.
+- Backup `20261227-scoutpreview-e21ff61` (code only, `rollback.sh` → `release-bf91027`). Pruned `20261226-rowfollow-bf26846`
+  and the image tag `release-60b2a9d`; three deploy backups left.
+
 ## Deployment record — Newest videos open The Screen (`bf91027`, 2026-12-27)
 
 - Deployed `60b2a9d..bf91027` (frontend and backend; no schema change). `android/` changed → app release 0.2.9 (code 41).
