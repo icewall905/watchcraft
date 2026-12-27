@@ -10,7 +10,7 @@
 	import { focusable } from '$lib/nav';
 	import { isVideo, timeAgo } from '$lib/util';
 	import { warmVideo } from '$lib/prefetch';
-	import { fromBackCache, toBackCache } from '$lib/backCache';
+	import { fromBackCache, toBackCache, withoutGone } from '$lib/backCache';
 	import type { Candidate, Category } from '$lib/types';
 	import VideoCard from '$lib/components/VideoCard.svelte';
 	import AgentGlyph from '$lib/components/AgentGlyph.svelte';
@@ -44,7 +44,14 @@
 		// Back from a video: show what was there, so the scroll position restores in place (see backCache).
 		const key = backKey();
 		const back = fromBackCache<{ cat: Category; items: Candidate[] }>(key);
-		if (back) ({ cat, items } = back.value);
+		if (back) {
+			// Local names: loadItems runs in an effect, and reading `cat` or `items` here would make it load again and again.
+			const { cat: was, items: list } = back.value;
+			cat = was;
+			// Watched meanwhile: gone, as after a reload. Hand-picked lists keep what was watched.
+			items = tab === 'accepted' && was.kind !== 'manual'
+				? withoutGone(list, session.profile?.id, (c) => c.video.id, (c) => `v-cands-${c.video.id}`) : list;
+		}
 		else items = null;
 		if (back?.reuse) return;
 		try {

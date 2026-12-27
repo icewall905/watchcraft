@@ -2,6 +2,7 @@ package org.watchcraft.android.ui.home
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import org.watchcraft.android.model.HomeItem
 import org.watchcraft.android.model.HomeRow
 import org.watchcraft.android.model.Video
 import org.watchcraft.android.ui.common.HeroBannerModel
@@ -10,6 +11,8 @@ import org.watchcraft.android.ui.common.HubThumb
 import org.watchcraft.android.ui.common.HubThumbQuality
 import org.watchcraft.android.ui.common.VideoCardModel
 import org.watchcraft.android.ui.common.toCardModel
+import java.time.Instant
+import java.time.ZoneId
 
 /**
  * The home feed, resolved: what the screen draws and nothing it has to work out.
@@ -20,8 +23,8 @@ import org.watchcraft.android.ui.common.toCardModel
  * Compose home screen cost frames on a weak TV SoC. The mapping is a pure function of the DTOs, the saved
  * server and the clock ([homeContent]), so it is unit-tested on the JVM and a preview needs no server.
  *
- * The shape is `frontend/src/routes/+page.svelte`'s: the first `category` row's first item is the hero
- * (`const hero = $derived.by(…)}`), then `continue`, `category` and `subscriptions` rows in the order the
+ * The shape is `frontend/src/routes/+page.svelte`'s: the newest videos of all playlists open the page
+ * (`LatestShowcase.svelte`), then `continue`, `category` and `subscriptions` rows in the order the
  * server sent them. Two things the web has and this does not, both because they are not part of the feed:
  * `session.categories` (so the hero's second button says "All of <row title>", not the playlist's renamed
  * title) and the SSE agent store (so an empty row says the curator is looking, without its live state).
@@ -38,12 +41,20 @@ data class HomeContent(
     val hero: HomeHero?,
     val sections: List<HomeSection>,
     val cards: List<HomeCardRef>,
+    /** What the hero shows while a card of the latest row has focus, by video id. Empty without that row. */
+    val stages: Map<String, HeroBannerModel> = emptyMap(),
 ) {
+    /** "New on your playlists", drawn right under the hero it drives; `null` when there is nothing new. */
+    val latest: HomeSection? = sections.firstOrNull { it.kind == HomeRowKind.Latest }
+
+    /** The rows below it. */
+    val rows: List<HomeSection> = sections.filter { it.kind != HomeRowKind.Latest }
+
     /** True when the feed arrived with no rows at all: a profile whose playlists are all new. */
     val isEmpty: Boolean get() = sections.isEmpty()
 
-    /** The card [id], or `null` when a row no longer holds it. */
-    fun card(id: String): HomeCardRef? = cards.firstOrNull { it.id == id }
+    /** The card with this [HomeCardRef.key], or `null` when its row no longer holds it. */
+    fun card(key: String): HomeCardRef? = cards.firstOrNull { it.key == key }
 
     /**
      * The card focus should move to when [card] is dropped: the next one in its row, or the previous one when
@@ -57,7 +68,7 @@ data class HomeContent(
         val siblings = cards.filter { it.sectionKey == card.sectionKey }
         val index = siblings.indexOfFirst { it.id == card.id }
         if (index < 0) return null
-        return siblings.getOrNull(index + 1)?.id ?: siblings.getOrNull(index - 1)?.id
+        return (siblings.getOrNull(index + 1) ?: siblings.getOrNull(index - 1))?.key
     }
 
     /**
@@ -134,6 +145,7 @@ data class HomeSection(
  * title. The web's template has the same three branches.
  */
 enum class HomeRowKind {
+    Latest,
     Continue,
     Category,
     Other;
@@ -141,6 +153,7 @@ enum class HomeRowKind {
     companion object {
         /** [wire] is `HomeRow.kind`. An unknown kind renders like a subscriptions row rather than vanishing. */
         fun of(wire: String): HomeRowKind = when (wire) {
+            HomeRow.LATEST -> Latest
             "continue" -> Continue
             "category" -> Category
             else -> Other
@@ -159,7 +172,12 @@ data class HomeCardRef(
     val title: String,
     val categoryId: Long?,
     val sectionKey: String,
-)
+) {
+    /** Unique on the page: the same video can be in the latest row and in its playlist's row. */
+    val key: String get() = cardKey(sectionKey, id)
+}
+
+fun cardKey(sectionKey: String, id: String): String = "$sectionKey|$id"
 
 /**
  * Turns `GET /api/feed/home`'s rows into [HomeContent].
@@ -167,7 +185,7 @@ data class HomeCardRef(
  * The order and the rules are `routes/+page.svelte`'s, line for line, because a viewer switching between the
  * web and the native screen must see the same page:
  *
- * - the hero is the first video of the first `category` row that has one (`$derived.by` over `rows`),
+ * - the hero is the focused card of the latest row, the newest one to begin with,
  * - a `category` row carries `AI found <n>` when it has cards and its list page as a "See all",
  * - a `continue` row's progress is `position_s / duration_s` (`HomeItem.toCardModel`),
  * - a `subscriptions` row draws its cards and nothing else.
@@ -184,15 +202,18 @@ fun homeContent(
 ): HomeContent {
     val sections = ArrayList<HomeSection>(rows.size)
     val cards = ArrayList<HomeCardRef>(rows.size * 4)
+    val stages = LinkedHashMap<String, HeroBannerModel>()
     rows.forEachIndexed { index, row ->
         val kind = HomeRowKind.of(row.kind)
+        if (kind == HomeRowKind.Latest && row.items.none { it.video != null }) return@forEachIndexed
         val key = rowKey(row, index)
         val items = row.items.mapNotNull { item ->
             val video = item.video ?: return@mapNotNull null
             val card = item.toCardModel(
                 thumbnailUrl = HubThumb.resolve(baseUrl, video.thumbnail),
-                meta = metaOf(video, nowMillis),
-            ) ?: return@mapNotNull null
+                meta = if (kind == HomeRowKind.Latest) "${item.emoji.orEmpty()} ${item.category.orEmpty()}".trim() else metaOf(video, nowMillis),
+            )?.let { if (kind == HomeRowKind.Latest) it.copy(channelName = "") else it } ?: return@mapNotNull null
+            if (kind == HomeRowKind.Latest) stages[video.id] = stageOf(item, video, baseUrl, nowMillis)
             card to (item.category_id ?: row.category_id)
         }
         val sectionCards = items.map { it.first }
@@ -211,10 +232,10 @@ fun homeContent(
             title = row.title,
             emoji = row.emoji,
             accent = parseCssColor(row.color),
-            badge = if (kind == HomeRowKind.Category && sectionCards.isNotEmpty()) {
-                "AI found ${sectionCards.size}"
-            } else {
-                null
+            badge = when {
+                kind == HomeRowKind.Latest -> row.items.count { isToday(it.added_at, nowMillis) }.takeIf { it > 0 }?.let { "$it new today" }
+                kind == HomeRowKind.Category && sectionCards.isNotEmpty() -> "AI found ${sectionCards.size}"
+                else -> null
             },
             cards = sectionCards,
             categoryId = row.category_id?.takeIf { kind == HomeRowKind.Category },
@@ -227,10 +248,33 @@ fun homeContent(
             },
         )
     }
-    return HomeContent(hero = heroOf(rows, baseUrl), sections = sections, cards = cards)
+    val newest = cards.firstOrNull { it.videoId in stages }
+    val hero = newest?.let { HomeHero(stages.getValue(it.videoId), it.videoId, it.categoryId) } ?: heroOf(rows, baseUrl)
+    return HomeContent(hero = hero, sections = sections, cards = cards, stages = stages)
 }
 
-/** The hero, exactly as `$derived.by` picks it: the first video of the first category row that has one. */
+/** The hero for one of the newest videos: which playlist it landed on and when, then the video itself. */
+private fun stageOf(item: HomeItem, video: Video, baseUrl: String, nowMillis: Long): HeroBannerModel {
+    val added = HubFormat.timeAgo(item.added_at, nowMillis).takeIf { it.isNotEmpty() }?.let { "added $it" }
+    return HeroBannerModel(
+        title = video.title,
+        eyebrow = listOfNotNull("${item.emoji.orEmpty()} ${item.category.orEmpty()}".trim(), added).joinToString(" · "),
+        thumbnailUrl = HubThumb.url(baseUrl, video.id, HubThumbQuality.MAXRES),
+        channelName = video.channel_name,
+        durationS = video.duration_s,
+        score = item.score,
+        summary = item.summary,
+    )
+}
+
+/** Added on the viewer's own calendar day, like the web's "New" mark. */
+private fun isToday(addedAt: String?, nowMillis: Long): Boolean {
+    val zone = ZoneId.systemDefault()
+    val added = HubFormat.millis(addedAt) ?: return false
+    return Instant.ofEpochMilli(added).atZone(zone).toLocalDate() == Instant.ofEpochMilli(nowMillis).atZone(zone).toLocalDate()
+}
+
+/** Without a latest row (an older server, nothing new): the first video of the first category row that has one. */
 private fun heroOf(rows: List<HomeRow>, baseUrl: String): HomeHero? {
     for (row in rows) {
         if (HomeRowKind.of(row.kind) != HomeRowKind.Category) continue

@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.ImageLoader
 import coil3.compose.AsyncImage
@@ -48,6 +49,8 @@ import kotlin.math.roundToInt
  *
  * @param model the pick, or `null` while the feed is loading — the hero then draws its own skeleton, the way
  *   `.skeleton-hero` does on the web, so a screen needs no second loading component for it.
+ * @param onPlay the Play button, or `null` for a hero that only shows what the row under it has focused.
+ * @param textLines the most lines the title and the reason may take: fewer in a lower hero.
  * @param onOpenList the "All of …" button; `null` (or a null [HeroBannerModel.listLabel]) draws Play alone.
  * @param playFocusRequester the handle a screen uses to set *initial* focus on the hero — the web's
  *   `autofocus` on the same button. A TV screen that starts on a shelf instead passes `null`.
@@ -55,20 +58,22 @@ import kotlin.math.roundToInt
 @Composable
 fun HeroBanner(
     model: HeroBannerModel?,
-    onPlay: () -> Unit,
+    onPlay: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    height: Dp = HubMetrics.heroHeight(HubTheme.deviceClass),
+    textLines: Int = 3,
     onOpenList: (() -> Unit)? = null,
     imageLoader: ImageLoader? = null,
     playFocusRequester: FocusRequester? = null,
 ) {
     val colors = HubTheme.colors
     val gutter = HubMetrics.gutter(HubTheme.deviceClass)
-    val height = HubMetrics.heroHeight(HubTheme.deviceClass)
     val leftFade = remember(colors) {
         Brush.horizontalGradient(
-            0f to colors.background,
-            0.18f to colors.background.copy(alpha = 0.86f),
-            0.55f to colors.background.copy(alpha = 0f),
+            // Solid up to where the still starts, so it has no edge; then dark enough for a long title over a bright one.
+            1f - HERO_BACKDROP_WIDTH to colors.background,
+            0.6f to colors.background.copy(alpha = 0.6f),
+            1f to colors.background.copy(alpha = 0.1f),
         )
     }
     val bottomFade = remember(colors) {
@@ -88,6 +93,7 @@ fun HeroBanner(
         } else {
             HeroBackdrop(
                 model = model,
+                height = height,
                 imageLoader = imageLoader,
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
@@ -107,15 +113,14 @@ fun HeroBanner(
                     text = model.title.ifBlank { "Untitled video" },
                     style = HubTheme.typography.headlineMedium,
                     color = colors.text,
-                    maxLines = 3,
+                    maxLines = textLines,
                     overflow = TextOverflow.Ellipsis,
                 )
                 HeroMeta(model = model)
                 if (!model.summary.isNullOrBlank()) {
-                    HeroReason(summary = model.summary)
+                    HeroReason(summary = model.summary, maxLines = textLines)
                 }
-                Spacer(Modifier.height(2.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (onPlay != null) Row(modifier = Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     HubButton(
                         label = "▶  Play",
                         onClick = onPlay,
@@ -157,13 +162,12 @@ data class HeroBannerModel(
 
 /** The still, cropped into the right-hand part of the hero at 75% opacity, like the web's backdrop. */
 @Composable
-private fun HeroBackdrop(model: HeroBannerModel, imageLoader: ImageLoader?, modifier: Modifier = Modifier) {
+private fun HeroBackdrop(model: HeroBannerModel, height: Dp, imageLoader: ImageLoader?, modifier: Modifier = Modifier) {
     val url = model.thumbnailUrl
     if (url.isNullOrEmpty()) return
     // The still is asked for at the hero's own pixel size, not the full-size master.
     val density = LocalDensity.current
     val platformContext = LocalPlatformContext.current
-    val height = HubMetrics.heroHeight(HubTheme.deviceClass)
     val pixelHeight = remember(height, density.density) { (height.value * density.density).roundToInt() }
     val pixelWidth = remember(pixelHeight) { (pixelHeight * 16f / 9f).roundToInt() }
     val request = remember(url, platformContext, pixelWidth, pixelHeight) {
@@ -265,7 +269,7 @@ private fun MetaDot() {
 
 /** `blockquote.why`: the curator's reason, behind a column of the lamp amber. */
 @Composable
-private fun HeroReason(summary: String) {
+private fun HeroReason(summary: String, maxLines: Int) {
     Row(modifier = Modifier.height(IntrinsicSize.Min)) {
         Box(
             Modifier
@@ -278,7 +282,7 @@ private fun HeroReason(summary: String) {
             modifier = Modifier.padding(start = 14.dp, top = 2.dp, bottom = 2.dp),
             style = HubTheme.typography.bodyLarge,
             color = HubTheme.colors.text,
-            maxLines = 3,
+            maxLines = maxLines,
             overflow = TextOverflow.Ellipsis,
         )
     }

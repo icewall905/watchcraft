@@ -23,6 +23,7 @@ import org.watchcraft.android.data.Fixtures
 import org.watchcraft.android.data.HistoryRepository
 import org.watchcraft.android.data.RepositoryTest
 import org.watchcraft.android.data.bodyText
+import org.watchcraft.android.model.HistoryIn
 import org.watchcraft.android.model.HomeRow
 import org.watchcraft.android.model.HubJson
 
@@ -149,7 +150,7 @@ class HomeViewModelTest : RepositoryTest() {
         assertEquals(Fixtures.VIDEO_ID, viewModel.state.value.content?.hero?.videoId)
 
         advanceUntilIdle()
-        assertEquals("a Back asks for nothing", 0, server.requestCount)
+        assertEquals("a Back asks for nothing", 0, requestCount)
     }
 
     @Test
@@ -181,7 +182,23 @@ class HomeViewModelTest : RepositoryTest() {
         // ... and from the page cache, so a Back from the player does not bring it back.
         assertEquals(true, feed.cachedHome(RepositoryTest.PROFILE_ID)?.value?.single()?.items?.isEmpty())
         // A dismiss is local: nothing goes to the server beyond the feed read.
-        assertEquals(1, server.requestCount)
+        assertEquals(1, requestCount)
+    }
+
+    @Test
+    fun aWatchedVideoLeavesEveryRowButAHandPickedOne() = runTest(dispatcher) {
+        latest = Fixtures.LATEST
+        val manual = Fixtures.HOME_ROW.replace("\"category_id\":3,\"items\"", "\"category_id\":4,\"manual\":true,\"items\"")
+        server.enqueue(json("[${Fixtures.HOME_ROW},$manual]"))
+        val viewModel = viewModel(FeedRepository(api, cache))
+        viewModel.state.first { it.content?.cards?.size == 3 }
+
+        server.enqueue(json("""{"ok":true,"finished":true}"""))
+        HistoryRepository(api).save(HistoryIn(video_id = Fixtures.VIDEO_ID, position_s = 212.0, duration_s = 213.0))
+
+        val left = viewModel.state.first { it.content?.cards?.size == 1 }.content
+        assertNull(left?.latest)
+        assertEquals(4L, left?.rows?.single { it.cards.isNotEmpty() }?.categoryId)
     }
 
     @Test
@@ -235,7 +252,7 @@ class HomeViewModelTest : RepositoryTest() {
         val recovered = viewModel.state.first { !it.failed && !it.loading }
 
         assertNotNull(recovered.content)
-        assertEquals(2, server.requestCount)
+        assertEquals(2, requestCount)
     }
 
     @Test

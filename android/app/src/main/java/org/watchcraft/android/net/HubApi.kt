@@ -26,6 +26,7 @@ import org.watchcraft.android.model.Favorites
 import org.watchcraft.android.model.ForYou
 import org.watchcraft.android.model.HistoryEntry
 import org.watchcraft.android.model.HistoryIn
+import org.watchcraft.android.model.HomeItem
 import org.watchcraft.android.model.HomeRow
 import org.watchcraft.android.model.HubJson
 import org.watchcraft.android.model.JfHome
@@ -126,6 +127,10 @@ interface HubApi {
     /** `GET /api/feed/home?per_row=`: continue-watching, one row per list, subscriptions. */
     @GET("api/feed/home")
     suspend fun home(@Query("per_row") perRow: Int): List<HomeRow>
+
+    /** `GET /api/feed/latest`: the newest additions across all playlists, newest first. */
+    @GET("api/feed/latest")
+    suspend fun latest(): List<HomeItem>
 
     /**
      * `GET /api/feed/category/{id}?status=&offset=&limit=&include_watched=&after=`.

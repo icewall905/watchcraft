@@ -33,6 +33,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.withFrameNanos
@@ -54,6 +55,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import org.watchcraft.android.data.FeedRepository
 import org.watchcraft.android.data.HistoryRepository
 import org.watchcraft.android.ui.common.ErrorState
@@ -64,6 +66,7 @@ import org.watchcraft.android.ui.common.HubMetrics
 import org.watchcraft.android.ui.common.LoadingShimmer
 import org.watchcraft.android.ui.common.ShelfRow
 import org.watchcraft.android.ui.common.VideoCardModel
+import org.watchcraft.android.ui.theme.HubDeviceClass
 import org.watchcraft.android.ui.theme.HubShapes
 import org.watchcraft.android.ui.theme.HubTheme
 import java.time.LocalTime
@@ -140,6 +143,10 @@ fun HomeScreen(
     var lastFocused by rememberSaveable { mutableStateOf<String?>(null) }
     var restoreTo by rememberSaveable { mutableStateOf<String?>(null) }
 
+    // The newest video on the stage: whichever card of the latest row had focus last.
+    var staged by rememberSaveable { mutableStateOf<String?>(null) }
+    val scope = rememberCoroutineScope()
+
     var menuCardId by remember { mutableStateOf<String?>(null) }
 
     val heroFocus = remember { FocusRequester() }
@@ -153,8 +160,8 @@ fun HomeScreen(
      * composition cannot keep focus. When the row has no other card there is no neighbour, the row draws its
      * empty message, and the next key press starts from the hero.
      */
-    fun focusAfterDropping(cardId: String) {
-        val card = content?.card(cardId) ?: return
+    fun focusAfterDropping(cardKey: String) {
+        val card = content?.card(cardKey) ?: return
         restoreTo = content?.neighbourOf(card)
     }
 
@@ -169,7 +176,7 @@ fun HomeScreen(
             }
             return@LaunchedEffect
         }
-        val remembered = lastFocused
+        val remembered = lastFocused?.let { state.moved[it] ?: it }
         if (remembered != null && loaded.card(remembered) != null) {
             // Back from the player: the row that owns it scrolls it into view and takes the ring there.
             restoreTo = remembered
@@ -177,9 +184,19 @@ fun HomeScreen(
         }
         withFrameNanos { }
         when {
+            loaded.latest != null -> restoreTo = loaded.cards.first { it.sectionKey == loaded.latest.key }.key
             loaded.hero != null -> heroFocus.requestFocusOrIgnore()
-            loaded.cards.isNotEmpty() -> restoreTo = loaded.cards.first().id
+            loaded.cards.isNotEmpty() -> restoreTo = loaded.cards.first().key
             else -> welcomeFocus.requestFocusOrIgnore()
+        }
+    }
+
+    // A watched card can leave while it holds the ring: the save the player sent on its way out answers a moment later.
+    LaunchedEffect(state.moved) {
+        val next = lastFocused?.let { state.moved[it] } ?: return@LaunchedEffect
+        if (content?.card(next) != null) {
+            lastFocused = next
+            restoreTo = next
         }
     }
 
@@ -200,11 +217,35 @@ fun HomeScreen(
             item(key = HomeListKey.Hero) {
                 HeroSlot(
                     content = content,
+                    staged = staged,
                     heroFocus = heroFocus,
                     welcomeFocus = welcomeFocus,
                     onPlay = onPlay,
                     onOpenCategory = onOpenCategory,
                     onOpenWeb = onOpenWeb,
+                )
+            }
+        }
+        val latest = content?.latest
+        if (latest != null) {
+            item(key = HomeListKey.Latest) {
+                HomeSectionRow(
+                    section = latest,
+                    content = content,
+                    restoreTo = restoreTo,
+                    onRestoreHandled = { restoreTo = null },
+                    onCardFocused = { id ->
+                        lastFocused = cardKey(latest.key, id)
+                        staged = id
+                        onCardFocused(id)
+                        // Focus only scrolls the card into view; its title and reason are above it.
+                        if (listState.firstVisibleItemIndex > 0 || listState.firstVisibleItemScrollOffset > 0) {
+                            scope.launch { withFrameNanos { }; listState.animateScrollToItem(0) }
+                        }
+                    },
+                    onOpenMenu = { id -> menuCardId = cardKey(latest.key, id) },
+                    onPlay = onPlay,
+                    cardWidth = HubMetrics.cardWidth(HubTheme.deviceClass) * LATEST_CARD_SCALE,
                 )
             }
         }
@@ -243,17 +284,17 @@ fun HomeScreen(
             item(key = HomeListKey.LoadingOne) { LoadingRows() }
             item(key = HomeListKey.LoadingTwo) { LoadingRows() }
         }
-        items(items = content?.sections.orEmpty(), key = { it.key }) { section ->
+        items(items = content?.rows.orEmpty(), key = { it.key }) { section ->
             HomeSectionRow(
                 section = section,
                 content = content,
                 restoreTo = restoreTo,
                 onRestoreHandled = { restoreTo = null },
                 onCardFocused = { id ->
-                    lastFocused = id
+                    lastFocused = cardKey(section.key, id)
                     onCardFocused(id)
                 },
-                onOpenMenu = { id -> menuCardId = id },
+                onOpenMenu = { id -> menuCardId = cardKey(section.key, id) },
                 onPlay = onPlay,
             )
         }
@@ -266,18 +307,18 @@ fun HomeScreen(
             onDismissRequest = { menuCardId = null },
             onNotInterested = {
                 menuCardId = null
-                focusAfterDropping(openMenu.id)
+                focusAfterDropping(openMenu.key)
                 onDismiss(openMenu.id)
             },
             onSeen = {
                 menuCardId = null
-                focusAfterDropping(openMenu.id)
+                focusAfterDropping(openMenu.key)
                 onMarkSeen(openMenu.id)
             },
             onSaveOffline = onSaveOffline?.let { save ->
                 {
                     menuCardId = null
-                    focusAfterDropping(openMenu.id)
+                    focusAfterDropping(openMenu.key)
                     save(openMenu.id)
                 }
             },
@@ -358,6 +399,7 @@ fun HomeRoute(
 @Composable
 private fun HeroSlot(
     content: HomeContent?,
+    staged: String?,
     heroFocus: FocusRequester,
     welcomeFocus: FocusRequester,
     onPlay: (videoId: String, categoryId: Long?) -> Unit,
@@ -365,7 +407,20 @@ private fun HeroSlot(
     onOpenWeb: (path: String) -> Unit,
 ) {
     val hero = content?.hero
+    val latest = content?.latest
     when {
+        // On a television the row under it has the ring and OK plays, so the stage needs no button of its own.
+        hero != null && latest != null -> {
+            val id = staged?.takeIf { it in content.stages } ?: hero.videoId
+            val tv = HubTheme.deviceClass == HubDeviceClass.TV
+            HeroBanner(
+                model = content.stages.getValue(id),
+                onPlay = if (tv) null else ({ onPlay(id, content.card(cardKey(latest.key, id))?.categoryId) }),
+                height = if (tv) STAGE_HEIGHT_TV else HubMetrics.heroHeight(HubTheme.deviceClass),
+                textLines = if (tv) 2 else 3,
+            )
+        }
+
         hero != null -> HeroBanner(
             model = hero.model,
             onPlay = { onPlay(hero.videoId, hero.categoryId) },
@@ -556,6 +611,7 @@ private fun HomeSectionRow(
     onCardFocused: (String) -> Unit,
     onOpenMenu: (cardId: String) -> Unit,
     onPlay: (videoId: String, categoryId: Long?) -> Unit,
+    cardWidth: Dp = HubMetrics.cardWidth(HubTheme.deviceClass),
 ) {
     val accent = section.accent ?: accentFor(section.kind)
     // Not `rememberSaveable`: the card focus that has to survive the player is the screen's `lastFocused`, and a
@@ -587,7 +643,7 @@ private fun HomeSectionRow(
             title = section.title,
             items = section.cards,
             onItemClick = { model: VideoCardModel ->
-                onPlay(model.id, content?.card(model.id)?.categoryId ?: section.categoryId)
+                onPlay(model.id, content?.card(cardKey(section.key, model.id))?.categoryId ?: section.categoryId)
             },
             // The same menu the D-pad's hold opens, on the card itself: `HoldToOpen` above is the remote's gesture,
             // and on a phone there is no held D-pad centre, so without this a touch user had no way in.
@@ -595,7 +651,9 @@ private fun HomeSectionRow(
             emoji = section.emoji,
             accent = accent,
             badge = section.badge,
-            restoreFocusTo = restoreTo,
+            // Only this row's own card: the same video may sit in another row too.
+            restoreFocusTo = section.cards.firstOrNull { cardKey(section.key, it.id) == restoreTo }?.id,
+            cardWidth = cardWidth,
             onRestoreHandled = onRestoreHandled,
             onItemFocused = { id ->
                 focusedCard = id
@@ -750,7 +808,7 @@ private fun homeKeyEvent(
  */
 @Composable
 private fun accentFor(kind: HomeRowKind): Color = when (kind) {
-    HomeRowKind.Continue, HomeRowKind.Category -> HubTheme.colors.accent
+    HomeRowKind.Latest, HomeRowKind.Continue, HomeRowKind.Category -> HubTheme.colors.accent
     HomeRowKind.Other -> HubTheme.colors.info
 }
 
@@ -782,6 +840,10 @@ private data class HomeLink(
 
 private const val NOTICE_VISIBLE_MS = 4_000L
 private const val SKELETON_CARDS = 4
+
+/** The stage and its row fit one television screen together (540 dp). */
+private val STAGE_HEIGHT_TV = 236.dp
+private const val LATEST_CARD_SCALE = 0.8f
 
 /**
  * 1.4× a video card's width: wide enough for three lines of copy, and narrow enough that the 1.06 focus scale
@@ -819,6 +881,7 @@ private val ScoutLinks = listOf(
 /** The list keys of the items that are not feed rows: stable strings, so a reload keeps their scroll position. */
 private object HomeListKey {
     const val Hero = "home:hero"
+    const val Latest = "home:latest"
     const val Error = "home:error"
     const val Notice = "home:notice"
     const val Today = "home:today"

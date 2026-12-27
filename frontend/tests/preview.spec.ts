@@ -123,8 +123,8 @@ test('player settings turn previews off or pause them after the limit', async ({
 	} finally { await request.put('/api/settings/player', { data: base }); }
 });
 
-test('arrow-key focus previews the top pick and thumbnail, and stops when focus moves away', async ({ page }) => {
-	// The hover-refresh test adds a higher-scored candidate; keep this clip as the hero.
+test('arrow-key focus previews the newest pick and thumbnail, and stops when focus moves away', async ({ page }) => {
+	// The hover-refresh test adds a newer candidate; keep this clip as the only pick.
 	execFileSync(join(BACKEND!, '.venv/bin/python'), ['-c', `
 from sqlmodel import delete
 from bt.db import session
@@ -137,9 +137,9 @@ with session() as s:
 	await page.route('**/api/thumb/**', (r) =>
 		r.fulfill({ status: 200, contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#ff00ff"/></svg>' }));
 	await page.goto('/');
-	const play = page.getByRole('link', { name: '▶ Play', exact: true });
+	const play = page.locator('.latest .pick').first();
 	await expect(play).toBeFocused();
-	const heroVideo = page.locator('.hero .backdrop video.bt-hover-pv');
+	const heroVideo = page.locator('.latest .backdrop video.bt-hover-pv');
 	await expect(heroVideo).toHaveCount(1); // locator.evaluate would otherwise auto-wait past the poll window
 	await expect.poll(async () => heroVideo.evaluate((v: HTMLVideoElement) => v.currentTime).catch(() => 0), { timeout: 8000 }).toBeGreaterThan(0.4);
 	await expect(heroVideo).toHaveAttribute('src', new RegExp(`/api/video/${ID}/file`));

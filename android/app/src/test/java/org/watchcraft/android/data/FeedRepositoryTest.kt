@@ -7,6 +7,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.watchcraft.android.model.HomeRow
 import org.watchcraft.android.net.ApiResult
 import org.watchcraft.android.net.getOrNull
 
@@ -36,6 +37,27 @@ class FeedRepositoryTest : RepositoryTest() {
     }
 
     @Test
+    fun theNewestVideosBecomeTheFirstRow() = runBlocking {
+        latest = Fixtures.LATEST
+        enqueueJson("[${Fixtures.HOME_ROW}]")
+        val feed = repo
+
+        val rows = feed.home(PROFILE_ID).getOrNull().orEmpty()
+
+        assertEquals(listOf(HomeRow.LATEST, "category"), rows.map { it.kind })
+        assertEquals("Science", rows.first().items.single().category)
+        assertEquals(rows, feed.cachedHome(PROFILE_ID)?.value)
+    }
+
+    @Test
+    fun nothingNewAddsNoRow() = runBlocking {
+        latest = "[]"
+        enqueueJson("[${Fixtures.HOME_ROW}]")
+
+        assertEquals(listOf("category"), repo.home(PROFILE_ID).getOrNull()?.map { it.kind })
+    }
+
+    @Test
     fun theDefaultIsTheEndpointsOwnTwenty() = runBlocking {
         enqueueJson("[${Fixtures.HOME_ROW}]")
         val feed = repo
@@ -56,7 +78,7 @@ class FeedRepositoryTest : RepositoryTest() {
         assertTrue(feed.cachedHome(PROFILE_ID)?.reuse ?: false)
         // One reuse per Back: a reload on the same page fetches fresh rows.
         assertFalse(feed.cachedHome(PROFILE_ID)?.reuse ?: true)
-        assertEquals(1, server.requestCount)
+        assertEquals(1, requestCount)
     }
 
     @Test
@@ -155,7 +177,7 @@ class FeedRepositoryTest : RepositoryTest() {
         assertEquals(ApiResult.HttpError(404, "Not Found"), feed.categoryPage(PROFILE_ID, categoryId = 99))
 
         assertNull(feed.cachedCategory(PROFILE_ID, 99, FeedRepository.STATUS_ACCEPTED))
-        assertEquals(1, server.requestCount)
+        assertEquals(1, requestCount)
     }
 
     @Test

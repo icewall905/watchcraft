@@ -6,12 +6,12 @@
 	import { session } from '$lib/stores/session.svelte';
 	import { dialogs } from '$lib/stores/dialogs.svelte';
 	import { focusable } from '$lib/nav';
-	import { fmtDuration, isVideo } from '$lib/util';
+	import { isVideo } from '$lib/util';
 	import { toast } from '$lib/stores/toast.svelte';
 	import { warmVideo } from '$lib/prefetch';
-	import { preview } from '$lib/preview';
-	import { fromBackCache, toBackCache } from '$lib/backCache';
-	import type { HomeRow, Video } from '$lib/types';
+	import { fromBackCache, toBackCache, withoutGone } from '$lib/backCache';
+	import type { HomeRow, LatestItem, Video } from '$lib/types';
+	import LatestShowcase from '$lib/components/LatestShowcase.svelte';
 	import Row from '$lib/components/Row.svelte';
 	import VideoCard from '$lib/components/VideoCard.svelte';
 	import OfflineButton from '$lib/components/OfflineButton.svelte';
@@ -22,14 +22,17 @@
 
 	// Back from a video shows the rows the user left (see backCache), so the scroll position restores in place.
 	const cacheKey = `home|${session.profile?.id ?? ''}`;
-	const back = fromBackCache<HomeRow[]>(cacheKey);
-	let rows = $state<HomeRow[] | null>(back?.value ?? null);
+	const back = fromBackCache<{ rows: HomeRow[]; latest: LatestItem[] }>(cacheKey);
+	const pid = session.profile?.id;
+	/** What was watched since then is gone, as after a reload. Hand-picked lists keep it. */
+	function stillListed(row: HomeRow): HomeRow {
+		if (row.kind === 'category' && session.categoryById(row.category_id)?.kind === 'manual') return row;
+		const prefix = row.kind === 'continue' ? 'cw-' : row.kind === 'category' ? `v-row-${row.category_id}-` : 'v-row-subs-';
+		return { ...row, items: withoutGone(row.items, pid, (it) => it.video?.id, (it) => prefix + it.video?.id) };
+	}
+	let rows = $state<HomeRow[] | null>(back?.value.rows.map(stillListed) ?? null);
+	let latest = $state<LatestItem[]>(withoutGone(back?.value.latest ?? [], pid, (it) => it.video.id, (it) => `latest-${it.video.id}`));
 	let failed = $state(false);
-	let heroEl = $state<HTMLElement | null>(null);
-	// The hero buttons sit low in the hero, so a plain scroll-into-view would leave the top pick itself hidden.
-	const showHero = () => window.scrollTo({ top: 0, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
-	let backdropEl = $state<HTMLElement | null>(null);
-	let heroPlayEl = $state<HTMLElement | null>(null);
 	let feedVersion = 0;
 	let loadSequence = 0;
 
@@ -37,11 +40,13 @@
 		const version = feedVersion;
 		const sequence = ++loadSequence;
 		try {
-			const result = await api.home(24);
+			// The rows matter more than the showcase: they still show when only the showcase fails.
+			const [result, picks] = await Promise.all([api.home(24), api.latest().catch(() => null)]);
 			if (version !== feedVersion || sequence !== loadSequence) return;
 			rows = result;
+			latest = picks ?? latest;
 			failed = false;
-			toBackCache(cacheKey, result);
+			toBackCache(cacheKey, { rows: result, latest });
 			warmLikely();
 		} catch {
 			if (version !== feedVersion || sequence !== loadSequence) return;
@@ -53,7 +58,7 @@
 	const WARM_GAP_MS = 3500;
 	let warmTimers: ReturnType<typeof setTimeout>[] = [];
 
-	/** Warm the likely first plays — the hero pick and each row's first card — spaced out in the
+	/** Warm the likely first plays — the newest pick and each row's first card — spaced out in the
 	 * background. A click then lands on ready streams instead of a 3s extraction plus format checks.
 	 * Already-warm videos are no-ops; offline copies are skipped (they play instantly anyway). */
 	function warmLikely() {
@@ -62,7 +67,7 @@
 		if (!rows) return;
 		const seen = new Set<string>();
 		const targets: { id: string; offline?: boolean }[] = [];
-		if (hero) targets.push({ id: hero.video.id, offline: hero.video.offline });
+		if (latest[0]) targets.push({ id: latest[0].video.id, offline: latest[0].video.offline });
 		for (const r of catRows) {
 			const it = r.items.find((x) => x.video && isVideo(x.video));
 			if (it && isVideo(it.video)) targets.push({ id: it.video.id, offline: it.video.offline });
@@ -78,7 +83,8 @@
 		feedVersion++;
 		rows = (rows ?? []).map((r) =>
 			({ ...r, items: r.items.filter((it) => !it.video || !pred(it.video)) }));
-		toBackCache(cacheKey, rows);
+		latest = latest.filter((it) => !pred(it.video));
+		toBackCache(cacheKey, { rows, latest });
 	}
 
 	async function markSeen(v: Video) {
@@ -124,16 +130,9 @@
 		};
 	});
 
-	const hero = $derived.by(() => {
-		for (const r of rows ?? []) {
-			if (r.kind !== 'category') continue;
-			const it = r.items[0];
-			if (it && isVideo(it.video)) return { row: r, item: it, video: it.video as Video };
-		}
-		return null;
-	});
 	const catRows = $derived((rows ?? []).filter((r) => r.kind === 'category'));
 	const noCategories = $derived(rows !== null && !failed && catRows.length === 0 && session.categories.filter((c) => c.enabled && c.kind !== 'shorts').length === 0);
+	const hasPicks = $derived(catRows.some((r) => r.items.length > 0));
 	const greeting = $derived.by(() => {
 		const h = new Date().getHours();
 		const part = h < 5 ? 'Late night' : h < 12 ? 'Good morning' : h < 18 ? 'Good afternoon' : 'Good evening';
@@ -154,29 +153,8 @@
 		</div>
 	{/each}
 {:else}
-	{#if hero}
-		{@const cat = session.categoryById(hero.row.category_id)}
-		<section class="hero" style:--cat={hero.row.color ?? 'var(--ai)'} bind:this={heroEl}>
-			<div class="backdrop" aria-hidden="true" bind:this={backdropEl} use:preview={{ id: hero.video.id, offline: !!hero.video.offline, listenOn: heroEl, focusOn: heroPlayEl, host: backdropEl }}>
-				<img src={api.thumb(hero.video.id, 'maxres')} alt="" onerror={(e) => ((e.currentTarget as HTMLImageElement).src = api.thumb(hero.video.id, 'hq'))} />
-			</div>
-			<div class="hero-body">
-				<p class="eyebrow"><span class="dot"></span>{hero.row.emoji} {hero.row.title}: top pick</p>
-				<h1>{hero.video.title || 'Untitled video'}</h1>
-				<p class="meta muted">
-					{hero.video.channel_name}
-					{#if hero.video.duration_s}<span class="sep"></span>{fmtDuration(hero.video.duration_s)}{/if}
-					{#if hero.item.score != null}<span class="sep"></span><span class="score">✦ {hero.item.score} fit</span>{/if}
-				</p>
-				{#if hero.item.summary}
-					<blockquote class="why">{hero.item.summary}</blockquote>
-				{/if}
-				<div class="hstack">
-					<a class="btn primary big" bind:this={heroPlayEl} href="/watch/{hero.video.id}?c={hero.row.category_id}" use:focusable={{ group: 'hero', id: 'hero-play', autofocus: true, scroll: 'none', onFocus: showHero }}>▶ Play</a>
-					<a class="btn big" href="/category/{hero.row.category_id}" use:focusable={{ group: 'hero', id: 'hero-cat', scroll: 'none', onFocus: showHero }}>All of {cat?.name ?? hero.row.title}</a>
-				</div>
-			</div>
-		</section>
+	{#if latest.length}
+		<LatestShowcase items={latest} />
 	{:else}
 		<section class="hero welcome">
 			<div class="hero-body">
@@ -187,6 +165,12 @@
 					<div class="hstack">
 						{#if session.allows('playlists_edit')}<a class="btn primary big" href="/settings?tab=categories&new=1" use:focusable={{ group: 'hero', autofocus: true }}>Create a playlist</a>{/if}
 						{#if session.allows('yt_search')}<a class="btn big" href="/search" use:focusable={{ group: 'hero' }}>Search instead</a>{/if}
+					</div>
+				{:else if hasPicks}
+					<h1>You're all caught up</h1>
+					<p class="muted lead">Nothing new on your playlists right now. New videos show up here as soon as they are added.</p>
+					<div class="hstack">
+						{#if session.allows('yt_search')}<a class="btn primary big" href="/search" use:focusable={{ group: 'hero', autofocus: true }}>Search</a>{/if}
 					</div>
 				{:else}
 					<h1>Your curator is on it</h1>
@@ -313,56 +297,6 @@
 		overflow: hidden;
 		isolation: isolate;
 	}
-	.backdrop {
-		position: absolute;
-		inset: 0;
-		z-index: -1;
-	}
-	.backdrop img {
-		position: absolute;
-		right: 0;
-		top: 0;
-		width: min(100%, 72rem);
-		height: 100%;
-		object-fit: cover;
-		mask-image: linear-gradient(90deg, transparent 0%, #000 45%), linear-gradient(0deg, transparent 0%, #000 40%);
-		mask-composite: intersect;
-		-webkit-mask-composite: source-in;
-		opacity: 0.75;
-		animation: drift 30s ease-in-out infinite alternate;
-	}
-	/* the hover preview keeps the same masked, dimmed backdrop look as the still */
-	.backdrop :global(.bt-hover-pv) {
-		mask-image: linear-gradient(90deg, transparent 0%, #000 45%), linear-gradient(0deg, transparent 0%, #000 40%);
-		mask-composite: intersect;
-		-webkit-mask-composite: source-in;
-	}
-	.backdrop :global(.bt-hover-pv.ready) {
-		opacity: 0.75;
-	}
-	.backdrop :global(.bt-hover-pv.bye) {
-		opacity: 0;
-	}
-	.backdrop::after {
-		content: '';
-		position: absolute;
-		inset: 0;
-		background: radial-gradient(60% 80% at 15% 90%, color-mix(in srgb, var(--cat) 30%, transparent), transparent 70%);
-	}
-	@keyframes drift {
-		to {
-			transform: scale(1.06) translateX(-1%);
-		}
-	}
-	@media (max-width: 760px) {
-		.backdrop img {
-			width: 100%;
-			mask-image: linear-gradient(0deg, transparent 15%, #000 75%);
-			-webkit-mask-image: linear-gradient(0deg, transparent 15%, #000 75%);
-			mask-composite: add;
-			opacity: 0.55;
-		}
-	}
 	.hero-body {
 		display: grid;
 		gap: 1rem;
@@ -389,27 +323,6 @@
 		line-clamp: 3;
 		-webkit-box-orient: vertical;
 		overflow: hidden;
-	}
-	.meta {
-		display: flex;
-		align-items: center;
-		gap: 0.7rem;
-		flex-wrap: wrap;
-	}
-	.sep {
-		width: 0.3rem;
-		height: 0.3rem;
-		border-radius: 50%;
-		background: var(--faint);
-	}
-	.why {
-		margin: 0;
-		padding: 0.2rem 0 0.2rem 1rem;
-		border-left: 3px solid var(--accent);
-		font-size: 1.08rem;
-		line-height: 1.5;
-		color: #e4dfff;
-		max-width: 40rem;
 	}
 	.lead {
 		font-size: 1.1rem;
@@ -517,9 +430,6 @@
 	/* Light themes (Paper): the hero text sits on the page colour, not a dark room. Dark themes are unchanged. */
 	:global(html[data-scheme='light']) .hero h1 {
 		text-shadow: 0 2px 24px color-mix(in srgb, var(--bg-0) 85%, transparent);
-	}
-	:global(html[data-scheme='light']) .why {
-		color: var(--text);
 	}
 	:global(html[data-scheme='light']) .how li {
 		background: var(--surface);

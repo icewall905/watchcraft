@@ -2,7 +2,9 @@ package org.watchcraft.android.data
 
 import mockwebserver3.MockResponse
 import mockwebserver3.MockWebServer
+import mockwebserver3.QueueDispatcher
 import mockwebserver3.RecordedRequest
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.After
 import org.junit.Before
 import org.watchcraft.android.net.FakeCookieStore
@@ -22,9 +24,26 @@ abstract class RepositoryTest {
     protected lateinit var server: MockWebServer
     protected lateinit var api: HubApi
 
+    /** `GET /api/feed/latest` runs beside the home rows, so it cannot share their queue. `null`: a server without it. */
+    @Volatile
+    protected var latest: String? = null
+    private val counted = AtomicInteger()
+
+    /** Requests other than `/api/feed/latest`. */
+    protected val requestCount: Int get() = counted.get()
+
+    private val hub = object : QueueDispatcher() {
+        override fun dispatch(request: RecordedRequest): MockResponse {
+            if (request.target == LATEST) return json(latest ?: "{}", if (latest == null) 404 else 200)
+            counted.incrementAndGet()
+            return super.dispatch(request)
+        }
+    }
+
     @Before
     fun startHub() {
         server = MockWebServer()
+        server.dispatcher = hub
         server.start()
         api = HubApi.create(
             HubHttpConfig(
@@ -53,12 +72,16 @@ abstract class RepositoryTest {
         .body(body)
         .build()
 
-    /** The request the code under test just made. */
-    protected fun takeRequest(): RecordedRequest = server.takeRequest()
+    /** The request the code under test just made, `/api/feed/latest` aside. */
+    protected fun takeRequest(): RecordedRequest {
+        while (true) server.takeRequest().let { if (it.target != LATEST) return it }
+    }
 
     companion object {
         /** The active profile the config hands every request as `X-Profile-Id`. */
         const val PROFILE_ID = 7L
+
+        private const val LATEST = "/api/feed/latest"
     }
 }
 

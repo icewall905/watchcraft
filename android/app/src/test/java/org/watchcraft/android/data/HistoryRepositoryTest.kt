@@ -1,5 +1,8 @@
 package org.watchcraft.android.data
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -30,6 +33,18 @@ class HistoryRepositoryTest : RepositoryTest() {
         assertEquals("dQw4w9WgXcQ", rows?.last()?.video?.id)
         assertNull(rows?.last()?.video?.video)
         assertEquals("/api/history?limit=60", takeRequest().target)
+    }
+
+    @Test
+    fun aSaveTheServerCountsAsWatchedIsAnnounced() = runBlocking {
+        val seen = async(start = CoroutineStart.UNDISPATCHED) { HistoryRepository.watchedVideos.first() }
+        enqueueJson("""{"ok":true,"finished":false}""")
+        enqueueJson("""{"ok":true,"finished":true}""")
+
+        repo.save(HistoryIn(video_id = "halfway", position_s = 60.0, duration_s = 120.0))
+        repo.save(HistoryIn(video_id = "watched", position_s = 118.0, duration_s = 120.0))
+
+        assertEquals("watched", seen.await())
     }
 
     @Test
@@ -67,7 +82,7 @@ class HistoryRepositoryTest : RepositoryTest() {
         val seen = repo.markSeen(Fixtures.VIDEO_ID).getOrNull()
 
         assertEquals(2, seen?.dismissed)
-        assertEquals(3, server.requestCount)
+        assertEquals(3, requestCount)
         repeat(3) { assertEquals("/api/history/seen", takeRequest().target) }
     }
 
@@ -76,7 +91,7 @@ class HistoryRepositoryTest : RepositoryTest() {
         repeat(3) { enqueueJson("""{"detail":"Bad Gateway"}""", code = 502) }
 
         assertEquals(ApiResult.HttpError(502, "Bad Gateway"), repo.markSeen(Fixtures.VIDEO_ID))
-        assertEquals(3, server.requestCount)
+        assertEquals(3, requestCount)
     }
 
     @Test
@@ -84,7 +99,7 @@ class HistoryRepositoryTest : RepositoryTest() {
         enqueueJson("""{"detail":"auth required"}""", code = 401)
 
         assertEquals(ApiResult.Unauthorized, repo.markSeen(Fixtures.VIDEO_ID))
-        assertEquals(1, server.requestCount)
+        assertEquals(1, requestCount)
     }
 
     @Test

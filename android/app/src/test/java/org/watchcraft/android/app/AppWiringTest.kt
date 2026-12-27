@@ -98,8 +98,9 @@ class AppWiringTest {
         assertEquals("7", health.headers["X-Profile-Id"])
 
         enqueueJson("[]")
+        enqueueJson("[]")
         assertNotNull(repositories.feed.home(profileId = 7L, perRow = 24).getOrNull())
-        assertEquals("/api/feed/home?per_row=24", takeRequest().target)
+        assertEquals(setOf("/api/feed/home?per_row=24", "/api/feed/latest"), setOf(takeRequest().target, takeRequest().target))
 
         enqueueJson("[]")
         assertNotNull(repositories.history.history().getOrNull())

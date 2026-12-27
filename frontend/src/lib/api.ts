@@ -16,6 +16,7 @@ import type {
 	Feedback,
 	HistoryEntry,
 	HomeRow,
+	LatestItem,
 	Lesson,
 	LlmTestResult,
 	ProxyProvider,
@@ -234,6 +235,7 @@ export const api = {
 	reorderCategories: (ids: number[]) => post<{ ok: boolean }>('/categories/reorder', ids),
 
 	// feeds
+	latest: () => get<LatestItem[]>('/feed/latest'),
 	home: (perRow = 20) => get<HomeRow[]>(`/feed/home${q({ per_row: perRow })}`),
 	categoryFeed: (id: number, status: 'accepted' | 'pending' | 'rejected' | 'all' = 'accepted', o: { offset?: number; limit?: number; include_watched?: boolean; after?: string } = {}, profileId?: number | null) =>
 		get<Candidate[]>(`/feed/category/${id}${q({ status, ...o })}`, profileId ? { headers: { 'X-Profile-Id': String(profileId) } } : undefined),

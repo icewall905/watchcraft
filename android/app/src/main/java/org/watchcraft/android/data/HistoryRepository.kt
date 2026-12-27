@@ -1,6 +1,9 @@
 package org.watchcraft.android.data
 
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import org.watchcraft.android.model.HistoryIn
 import org.watchcraft.android.net.ApiResult
 import org.watchcraft.android.net.HistoryRestartIn
@@ -31,6 +34,7 @@ class HistoryRepository(private val api: HubApi) {
      * finished. The server answers whether it now counts as finished.
      */
     suspend fun save(entry: HistoryIn): ApiResult<HistorySaved> = apiCall { api.saveHistory(entry) }
+        .also { if (it is ApiResult.Ok && it.value.finished) watched.tryEmit(entry.video_id) }
 
     /** `POST /api/history/{videoId}/restart`: forget the saved position of [videoId]. */
     suspend fun restart(videoId: String, updatedAt: String): ApiResult<HistoryRestartOut> =
@@ -62,6 +66,14 @@ class HistoryRepository(private val api: HubApi) {
     }
 
     companion object {
+        private val watched = MutableSharedFlow<String>(extraBufferCapacity = 16)
+
+        /**
+         * Videos the server just counted as watched. Shared by every instance: the player saves through its own
+         * repository, and the home screen under it has to drop the card without a reload.
+         */
+        val watchedVideos: SharedFlow<String> = watched.asSharedFlow()
+
         /** `api.history(limit = 60)`. */
         const val DEFAULT_LIMIT = 60
 

@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { onMount, onDestroy, tick } from 'svelte';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
+	import { beforeNavigate, goto } from '$app/navigation';
 	import { api, accountHeaders } from '$lib/api';
 	import { session } from '$lib/stores/session.svelte';
 	import { playback } from '$lib/stores/playback.svelte';
@@ -13,6 +13,7 @@
 	import { loadShaka } from '$lib/player/shaka';
 	import { prepareSegments, type Segment } from '$lib/player/sponsorblock';
 	import { warmVideo } from '$lib/prefetch';
+	import { isWatched, noteBack, noteGone } from '$lib/backCache';
 	import type { Candidate, CaptionTrack, SubtitleStatus, VideoDetail } from '$lib/types';
 	import Icon from '$lib/components/Icon.svelte';
 	import OfflineButton from '$lib/components/OfflineButton.svelte';
@@ -169,6 +170,7 @@
 		if (seq !== loadSeq) return;
 		if (h?.finished && h.updated_at) {
 			await api.restartHistory(vid, h.updated_at).catch(() => {});
+			noteBack(session.profileId, vid);
 			if (seq !== loadSeq) return;
 		}
 		loadError = ''; // it plays: never show the error card over it
@@ -579,6 +581,7 @@
 		const vid = id;
 		const h = await api.historyFor(vid).catch(() => null);
 		if (h?.finished && h.updated_at) await api.restartHistory(vid, h.updated_at).catch(() => {});
+		noteBack(session.profileId, vid);
 		if (vid !== id) return;
 		ended = false;
 		countdown = null;
@@ -590,6 +593,7 @@
 		if (!video || !id || mode === 'none') return;
 		const pos = video.currentTime || time;
 		if (pos < 1 && !finished) return;
+		if (finished || isWatched(pos, duration)) noteGone(session.profileId, id);
 		lastSaved = Date.now();
 		api.saveHistory({ video_id: id, position_s: Math.floor(pos), duration_s: Math.floor(duration || 0), category_id: catId ?? inCat?.category_id ?? null, finished }, keepalive).catch(() => {});
 	}
@@ -677,6 +681,9 @@
 		goto(`/watch/${n.video.id}${catId ? `?c=${catId}` : ''}`, { replaceState: true });
 	}
 
+	// Note a watched video before the list renders: it may do so before this page is torn down.
+	beforeNavigate(() => { if (video && mode !== 'none' && isWatched(video.currentTime || time, duration)) noteGone(session.profileId, id); });
+
 	/** Leave the player. Goes straight to the router: calling nav.back() from a scope's onBack would recurse. */
 	function exit() {
 		saveHistory(true);
@@ -684,8 +691,9 @@
 	}
 
 	function feedback(rating?: number) {
+		const vid = id;
 		video?.pause();
-		dialogs.openFeedback({ videoId: id, categoryId: catId ?? inCat?.category_id ?? null, title, rating });
+		dialogs.openFeedback({ videoId: id, categoryId: catId ?? inCat?.category_id ?? null, title, rating, onDone: (r) => { if (r < 0) noteGone(session.profileId, vid); } });
 	}
 
 	async function quickFeedback(rating: number, label: string) {

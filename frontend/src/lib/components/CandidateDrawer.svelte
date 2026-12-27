@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { goto } from '$app/navigation';
+	import { noteBack } from '$lib/backCache';
 	import { api } from '$lib/api';
 	import { preview } from '$lib/preview';
 	import { dialogs } from '$lib/stores/dialogs.svelte';
@@ -46,6 +47,7 @@
 		accepting = true;
 		try {
 			const result = await api.acceptCandidate(data.id, data.profile_id);
+			noteBack(data.profile_id, data.video.id);
 			toast.success(result.learn_from_override ? 'Added. The AI will learn from your approval.' : 'Added to the playlist');
 			close();
 		} catch {

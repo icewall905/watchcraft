@@ -672,3 +672,62 @@ def test_manual_list_is_saved_to_but_never_curated(monkeypatch):
     row = next(r for r in c.get("/api/feed/home", headers=h).json() if r.get("category_id") == lst["id"])
     assert row["items"] and row["items"][0]["video"]["id"] == "manualvid01"
     assert c.delete(f"/api/profiles/{kid['id']}").json()["ok"]
+
+
+def test_latest_feed_is_newest_across_playlists():
+    from datetime import timedelta
+    c = client()
+    kid = c.post("/api/profiles", json={"name": "Latest"}).json()
+    h = {"X-Profile-Id": str(kid["id"])}
+    assert c.get("/api/feed/latest", headers=h).json() == []
+    busy, quiet, off = (c.post("/api/categories", json={"name": n}, headers=h).json()["id"] for n in ("Busy", "Quiet", "Off"))
+    t = now()
+
+    def add(s, vid, cat, hours, **video):
+        s.add(Video(id=vid, title=vid, duration_s=600, **video))
+        s.add(Candidate(category_id=cat, video_id=vid, status="accepted", judged_at=t - timedelta(hours=hours)))
+
+    with session() as s:
+        s.get(Category, off).enabled = False
+        for i in range(20):
+            add(s, f"latebusy{i:03d}", busy, i)
+        add(s, "latequiet01", quiet, 72)
+        add(s, "latequiet02", quiet, 24 * 60)
+        add(s, "latedisable", off, 0)
+        add(s, "lateshort01", busy, 0, is_short=True)
+        s.add(Candidate(category_id=quiet, video_id="latebusy000", status="accepted", judged_at=t - timedelta(hours=9)))
+        s.commit()
+
+    def ids():
+        return [i["video"]["id"] for i in c.get("/api/feed/latest", headers=h).json()]
+    # Newest first, each video once; a quiet playlist's recent video makes it past the busy one, its old one does not.
+    assert ids() == [f"latebusy{i:03d}" for i in range(11)] + ["latequiet01"]
+    first = c.get("/api/feed/latest", headers=h).json()[0]
+    assert (first["category"], first["category_id"]) == ("Busy", busy) and first["added_at"]
+    # Watched, started and disliked videos make room for the next ones.
+    c.post("/api/history", json={"video_id": "latebusy000", "position_s": 590, "duration_s": 600}, headers=h)
+    c.post("/api/history", json={"video_id": "latebusy001", "position_s": 100, "duration_s": 600}, headers=h)
+    c.post("/api/feedback", json={"video_id": "latebusy002", "rating": -1}, headers=h)
+    assert ids() == [f"latebusy{i:03d}" for i in range(3, 14)] + ["latequiet01"]
+    # Another profile sees none of it.
+    other = c.post("/api/profiles", json={"name": "Latest other"}).json()
+    assert c.get("/api/feed/latest", headers={"X-Profile-Id": str(other["id"])}).json() == []
+    for p in (kid, other):
+        c.delete(f"/api/profiles/{p['id']}")
+
+
+def test_leaving_in_the_last_seconds_counts_as_watched():
+    c = client()
+    h = {"X-Profile-Id": str(c.post("/api/profiles", json={"name": "Finish line"}).json()["id"])}
+
+    def save(vid, position, duration):
+        return c.post("/api/history", json={"video_id": vid, "position_s": position, "duration_s": duration}, headers=h).json()["finished"]
+    for n, (position, duration, watched) in enumerate([
+            (145, 162, True), (131, 162, False), (125, 146, True),  # short: 30 s left or less
+            (30, 40, False), (33, 40, True),  # very short: never before 80 %
+            (1000, 1117, False), (1028, 1117, True),  # long: 92 %
+            (100, 0, False)]):
+        assert save(f"finishnew{n:02d}", position, duration) is watched, (position, duration)
+        # The same rule when progress updates an existing entry.
+        assert save(f"finishupd{n:02d}", 1, duration) is False
+        assert save(f"finishupd{n:02d}", position, duration) is watched, (position, duration)

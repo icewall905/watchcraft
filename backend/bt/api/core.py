@@ -704,7 +704,7 @@ def home_feed(per_row: int = 20, pid: int = Depends(profile_id), s: Session = De
                     .order_by(Category.position, Category.id)).all():
         # The query above already filtered by profile, so the ownership lookup would be redundant.
         rows.append({"kind": "category", "category_id": c.id, "title": c.name, "emoji": c.emoji, "color": c.color,
-                     "items": _category_items(s, pid, c.id, "accepted", False, 0, per_row)})
+                     "manual": c.kind == "manual", "items": _category_items(s, pid, c.id, "accepted", False, 0, per_row)})
     # New from subscriptions
     subs = s.exec(select(ProfileChannel.channel_id).where(ProfileChannel.profile_id == pid,
                                                            ProfileChannel.subscribed == True)).all()  # noqa: E712
@@ -718,6 +718,59 @@ def home_feed(per_row: int = 20, pid: int = Depends(profile_id), s: Session = De
                      "items": [{"video": video_out(v, offline=st.get(v.id) == "done", download_status=st.get(v.id))}
                                for v in vids]})
     return rows
+
+
+LATEST_LIMIT = 12
+LATEST_PER_PLAYLIST = 3  # first round, so one busy playlist does not crowd out the others
+LATEST_WINDOW = timedelta(days=7)  # ...but only while the others have something recent
+
+
+@router.get("/feed/latest")
+def latest_feed(pid: int = Depends(profile_id), s: Session = Depends(get_session)):
+    """The newest additions across all of the profile's playlists, newest first: The Screen's daily quick pick."""
+    added = func.coalesce(Candidate.judged_at, Candidate.created_at)
+    disliked = select(Feedback.video_id).where(
+        Feedback.profile_id == pid, Feedback.rating < 0,
+        col(Feedback.id).in_(select(func.max(Feedback.id)).where(
+            Feedback.profile_id == pid, Feedback.rating != 0).group_by(Feedback.video_id)))
+    finished = select(WatchHistory.video_id).where(WatchHistory.profile_id == pid, WatchHistory.finished == True)  # noqa: E712
+    ranked = (select(Candidate.id, func.row_number().over(
+                  partition_by=Candidate.category_id, order_by=(added.desc(), col(Candidate.id).desc())).label("n"))
+              .join(Category, Category.id == Candidate.category_id)
+              .join(Video, Video.id == Candidate.video_id)
+              .where(Category.profile_id == pid, col(Category.kind).in_(("playlist", "manual")), Category.enabled == True,  # noqa: E712
+                     Candidate.status == "accepted", Candidate.dismissed == False, Video.is_short == False,  # noqa: E712
+                     col(Candidate.video_id).not_in(finished), col(Candidate.video_id).not_in(disliked))).subquery()
+    # Twice the limit: a video on two playlists is shown once, and started ones are skipped below.
+    rows = s.exec(select(Candidate, Video, Category).join(ranked, ranked.c.id == Candidate.id)
+                  .join(Video, Video.id == Candidate.video_id).join(Category, Category.id == Candidate.category_id)
+                  .where(ranked.c.n <= LATEST_LIMIT * 2).order_by(added.desc(), col(Candidate.id).desc())).all()
+    unique = {}
+    for row in rows:
+        unique.setdefault(row[1].id, row)
+    # Started videos already have the Continue watching row; keep them only when nothing else is left.
+    started = set(s.exec(select(WatchHistory.video_id).where(
+        WatchHistory.profile_id == pid, WatchHistory.position_s > 15)).all())
+    pool = [r for r in unique.values() if r[1].id not in started] or list(unique.values())
+    when = lambda c: c.judged_at or c.created_at  # noqa: E731
+    picked, per = [], {}
+    if pool:
+        since = when(pool[0][0]) - LATEST_WINDOW
+        for r in pool:
+            n = per.get(r[2].id, 0)
+            if n < LATEST_PER_PLAYLIST and when(r[0]) >= since:
+                per[r[2].id] = n + 1
+                picked.append(r)
+    ids = {r[0].id for r in picked[:LATEST_LIMIT]}
+    for r in pool:
+        if len(ids) >= LATEST_LIMIT:
+            break
+        ids.add(r[0].id)
+    shown = [r for r in pool if r[0].id in ids]
+    st = _download_statuses([v.id for _, v, _ in shown], s)
+    return [{"video": video_out(v, offline=st.get(v.id) == "done", download_status=st.get(v.id)),
+             "category_id": cat.id, "category": cat.name, "emoji": cat.emoji, "color": cat.color,
+             "score": c.score, "summary": c.summary, "added_at": when(c)} for c, v, cat in shown]
 
 
 @router.post("/candidates/{cand_id}/dismiss")
@@ -1084,13 +1137,23 @@ class HistoryIn(BaseModel):
     finished: bool = False
 
 
+def _finish_line(duration):
+    """Position from which a video counts as watched: 92 %, or the last 30 seconds of a short one (from 80 %).
+    Works on numbers and on columns. The player uses the same rule (`isWatched` in frontend/src/lib/backCache.ts)."""
+    late = duration - 30
+    if isinstance(duration, (int, float)):
+        return min(duration * 0.92, max(duration * 0.8, late))
+    return func.min(duration * 0.92, func.max(duration * 0.8, late))
+
+
 @router.post("/history")
 def save_history(body: HistoryIn, pid: int = Depends(profile_id), s: Session = Depends(get_session)):
     was_finished = s.exec(select(WatchHistory.finished).where(WatchHistory.profile_id == pid,
                                                               WatchHistory.video_id == body.video_id)).first()
     duration = body.duration_s or 0
-    finished = body.finished or (duration > 0 and body.position_s >= duration * 0.92)
+    finished = body.finished or (duration > 0 and body.position_s >= _finish_line(duration))
     effective_duration = body.duration_s or WatchHistory.duration_s
+    line = _finish_line(effective_duration)
     stmt = sqlite_insert(WatchHistory).values(profile_id=pid, video_id=body.video_id,
         position_s=body.position_s, duration_s=duration, category_id=body.category_id,
         finished=finished, updated_at=now())
@@ -1101,7 +1164,7 @@ def save_history(body: HistoryIn, pid: int = Depends(profile_id), s: Session = D
         "duration_s": body.duration_s or WatchHistory.duration_s,
         "category_id": body.category_id or WatchHistory.category_id,
         "finished": WatchHistory.finished | finished |
-                    ((effective_duration > 0) & (body.position_s >= effective_duration * 0.92)),
+                    ((effective_duration > 0) & (line <= body.position_s)),
         "updated_at": now(),
     })
     s.execute(stmt)

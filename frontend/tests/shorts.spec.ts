@@ -92,6 +92,9 @@ test('locked profile feeds remain hidden until PIN unlock and cancel retains the
  await page.getByRole('button', { name: 'Unlock profile', exact: true }).click();
  await expect(page.getByRole('button', { name: /Science clips/ })).toBeVisible();
  expect(queried).toContain(String(owner.id));
+ // A locked profile survives resetBackend, and its picker then covers every later spec.
+ await request.post(`/api/profiles/${owner.id}/unlock`, { data: { pin: '2468' } });
+ expect((await request.delete(`/api/profiles/${owner.id}`)).ok()).toBe(true);
 });
 
 test('opens a feed picker, selects isolated local files and clears playback on return', async ({ page }) => {

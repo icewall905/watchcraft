@@ -67,12 +67,18 @@ data class HomeItem(
     val summary: String? = null,
     val reasons: List<String>? = null,
     val status: String? = null,
+    // `GET /feed/latest` only (`types.ts` `LatestItem`): the playlist the video was added to, and when.
+    val category: String? = null,
+    val emoji: String? = null,
+    val color: String? = null,
+    val added_at: String? = null,
 )
 
 /**
  * One row of `GET /feed/home` (`types.ts` `HomeRow`).
  *
  * `kind` is `continue`, `category` or `subscriptions`; only `category` rows carry `category_id` and `color`.
+ * [manual] marks a hand-picked list, which keeps what was watched. [LATEST] is the app's own row: `GET /feed/latest`.
  */
 @Serializable
 data class HomeRow(
@@ -81,5 +87,10 @@ data class HomeRow(
     val emoji: String,
     val color: String? = null,
     val category_id: Long? = null,
+    val manual: Boolean = false,
     val items: List<HomeItem>,
-)
+) {
+    companion object {
+        const val LATEST = "latest"
+    }
+}

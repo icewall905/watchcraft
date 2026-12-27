@@ -26,6 +26,9 @@ object Fixtures {
     /** One home row: the `category` kind, whose items carry a card and a candidate id. */
     val HOME_ROW = """{"kind":"category","title":"Cosy","emoji":"🛋️","color":"#ffb547","category_id":3,"items":[{"video":$VIDEO,"id":11,"category_id":3}]}"""
 
+    /** `GET /api/feed/latest`: the same video, as a new pick on another playlist. */
+    val LATEST = """[{"video":$VIDEO,"category_id":5,"category":"Science","emoji":"🔬","color":"#3ad6a8","score":0.9,"summary":"Fresh","added_at":"2025-12-31T23:59:00"}]"""
+
     /** A short feed: a `Category` with the six server-side counters spliced on top. */
     val SHORTS_FEED = """{"kind":"shorts","id":9,"profile_id":7,"name":"Clips","emoji":"🎬","color":"#3ad6a8","brief":"","seed_queries":[],"seed_channels":[],"include_keywords":[],"exclude_keywords":[],"min_duration_s":5,"max_duration_s":60,"language":"en","max_age_days":7,"target_queue":50,"threshold":5,"priority":0,"kid_safe":true,"enabled":true,"position":2,"created_at":"2026-01-01T00:00:00Z","last_worked_at":null,"stats":{"accepted":4},"ready_count":4,"pending_count":1,"error_count":0,"caption_ready_count":2,"caption_pending_count":1,"caption_error_count":0}"""
 

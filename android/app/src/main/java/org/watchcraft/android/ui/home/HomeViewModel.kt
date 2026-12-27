@@ -39,6 +39,8 @@ data class HomeUiState(
     val loading: Boolean = true,
     val failed: Boolean = false,
     val notice: String? = null,
+    /** Cards that left because they were watched, and the card that takes the ring: keys of [HomeCardRef]. */
+    val moved: Map<String, String> = emptyMap(),
 )
 
 /**
@@ -111,6 +113,8 @@ class HomeViewModel(
         }
         // `if (!back?.reuse) load()`: a Back shows what it left and asks for nothing.
         if (cached?.reuse != true) refresh()
+        // This view model outlives the player on top of it, so nothing else would take a watched card away.
+        viewModelScope.launch { HistoryRepository.watchedVideos.collect { dropCard(it, watched = true) } }
     }
 
     /**
@@ -215,15 +219,22 @@ class HomeViewModel(
      * from the rewritten rows rather than filtered out of the content, because that is what the web does: drop
      * the top pick and the row's next video becomes the hero.
      */
-    private suspend fun dropCard(cardId: String) = drops.withLock {
+    private suspend fun dropCard(cardId: String, watched: Boolean = false) = drops.withLock {
         val kept = rows.map { row ->
-            row.copy(items = row.items.filterNot { item -> item.video?.id == cardId })
+            // A hand-picked list keeps what was watched: it was saved to come back to.
+            if (watched && row.manual) row else row.copy(items = row.items.filterNot { item -> item.video?.id == cardId })
         }
         if (kept == rows) return@withLock
         rows = kept
         feed.putHome(profileId, kept)
         val current = _state.value
         val content = withContext(compute) { map(kept) }
+        if (watched) {
+            val before = current.content
+            val moved = before?.cards.orEmpty().filter { it.id == cardId && content.card(it.key) == null }
+                .mapNotNull { gone -> before?.neighbourOf(gone)?.let { gone.key to it } }
+            _state.update { it.copy(moved = it.moved + moved) }
+        }
         publish(content = content, loading = current.loading, failed = current.failed)
     }
 

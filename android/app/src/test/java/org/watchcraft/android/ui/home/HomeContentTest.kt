@@ -190,10 +190,10 @@ class HomeContentTest {
         val cards = content.cards
         assertEquals(3, cards.size)
 
-        assertEquals(cards[1].id, content.neighbourOf(cards[0]))
-        assertEquals(cards[2].id, content.neighbourOf(cards[1]))
+        assertEquals(cards[1].key, content.neighbourOf(cards[0]))
+        assertEquals(cards[2].key, content.neighbourOf(cards[1]))
         // The last card of a row has nowhere to go to its right, so focus walks back.
-        assertEquals(cards[1].id, content.neighbourOf(cards[2]))
+        assertEquals(cards[1].key, content.neighbourOf(cards[2]))
     }
 
     @Test
@@ -208,12 +208,45 @@ class HomeContentTest {
     @Test
     fun aCardIsFoundByTheIdFocusRemembers() {
         val content = content(MULTI_ITEM_CATEGORY_ROW)
-        val card = content.card("b1")
+        val card = content.card(cardKey(content.sections.single().key, "b1"))
 
         assertEquals("b1", card?.videoId)
         assertEquals("Second", card?.title)
         assertEquals(3L, card?.categoryId)
         assertNull(content.card("nope"))
+    }
+
+    @Test
+    fun theNewestVideosTakeTheHeroAndTheirOwnRow() {
+        val content = content(LATEST_ROW, COSY_ROW)
+
+        assertEquals(C_ID, content.hero?.videoId)
+        assertEquals(5L, content.hero?.categoryId)
+        assertEquals("🔬 Science · added 1 h ago", content.hero?.model?.eyebrow)
+        assertNull(content.hero?.model?.listLabel)
+        assertEquals(setOf(C_ID, A_ID), content.stages.keys)
+        assertEquals("🔬 Science", content.latest?.cards?.first()?.meta)
+        assertEquals(listOf("Cosy"), content.rows.map { it.title })
+        assertEquals(listOf(C_ID, A_ID), content.prefetchIds())
+    }
+
+    @Test
+    fun theSameVideoInTwoRowsIsTwoCards() {
+        val content = content(LATEST_ROW, COSY_ROW)
+        val both = content.cards.filter { it.id == A_ID }
+
+        assertEquals(2, both.map { it.key }.toSet().size)
+        assertEquals(both, both.map { content.card(it.key) })
+        assertEquals(cardKey(both[0].sectionKey, C_ID), content.neighbourOf(both[0]))
+        assertNull(content.neighbourOf(both[1]))
+    }
+
+    @Test
+    fun aLatestRowWithNothingLeftIsNotDrawn() {
+        val content = content("""{"kind":"latest","title":"New","emoji":"✨","items":[]}""", COSY_ROW)
+
+        assertNull(content.latest)
+        assertEquals(A_ID, content.hero?.videoId)
     }
 
     private fun categoryRow(title: String, id: Long, videoId: String): String =
@@ -237,6 +270,13 @@ class HomeContentTest {
             """{"kind":"category","title":"Cosy","emoji":"🛋️","color":"#ffb547","category_id":3,"items":[
                 {"video":${video(A_ID, "Never Gonna")},"id":11,"category_id":3,"score":0.86,
                  "summary":"A calm one"}]}"""
+
+        val LATEST_ROW =
+            """{"kind":"latest","title":"New","emoji":"✨","items":[
+                {"video":${video(C_ID, "Fresh")},"category_id":5,"category":"Science","emoji":"🔬",
+                 "score":0.9,"summary":"New today","added_at":"2025-12-31T23:00:00"},
+                {"video":${video(A_ID, "Never Gonna")},"category_id":3,"category":"Cosy","emoji":"🛋️",
+                 "added_at":"2025-12-30T23:00:00"}]}"""
 
         val CONTINUE_ROW =
             """{"kind":"continue","title":"Keep going","emoji":"⏳","items":[

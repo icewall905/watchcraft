@@ -178,6 +178,18 @@ export interface HomeRow {
 	items: HomeItem[];
 }
 
+/** One pick of `GET /feed/latest`: a video recently added to one of the profile's playlists. */
+export interface LatestItem {
+	video: Video;
+	category_id: number;
+	category: string;
+	emoji: string;
+	color: string;
+	score: number | null;
+	summary: string;
+	added_at: string;
+}
+
 export interface ChannelEntry {
 	id: string;
 	name: string;

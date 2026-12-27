@@ -1,7 +1,10 @@
 package org.watchcraft.android.data
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import org.watchcraft.android.model.Candidate
 import org.watchcraft.android.model.Category
+import org.watchcraft.android.model.HomeItem
 import org.watchcraft.android.model.HomeRow
 import org.watchcraft.android.net.ApiResult
 import org.watchcraft.android.net.CandidateIn
@@ -59,12 +62,25 @@ class FeedRepository(
      *
      * [perRow] defaults to the endpoint's own 20; the home screen asks for 24 (`api.home(24)`), which is why
      * the caller decides rather than a constant in here.
+     *
+     * `GET /api/feed/latest` runs beside it and becomes the first row. Rows matter more: without an answer (an older
+     * server, a failure) or with nothing new, the page is the home rows alone.
      */
-    suspend fun home(profileId: Long?, perRow: Int = DEFAULT_PER_ROW): ApiResult<List<HomeRow>> {
+    suspend fun home(profileId: Long?, perRow: Int = DEFAULT_PER_ROW): ApiResult<List<HomeRow>> = coroutineScope {
+        val latest = async { apiCall { api.latest() } }
         val result = apiCall { api.home(perRow) }
-        if (result is ApiResult.Ok) cache.put(homeKey(profileId), result.value)
-        return result
+        if (result !is ApiResult.Ok) {
+            latest.cancel()
+            return@coroutineScope result
+        }
+        val picks = (latest.await() as? ApiResult.Ok)?.value.orEmpty()
+        val rows = if (picks.isEmpty()) result.value else listOf(latestRow(picks)) + result.value
+        cache.put(homeKey(profileId), rows)
+        ApiResult.Ok(rows)
     }
+
+    private fun latestRow(picks: List<HomeItem>) =
+        HomeRow(kind = HomeRow.LATEST, title = "New on your playlists", emoji = "✨", items = picks)
 
     /**
      * Stores [rows] as the home page's cache entry without a request: what the home screen does after it

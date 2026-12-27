@@ -346,6 +346,12 @@ class NavEngine {
 		if (entry.opts.group) this.groupMemory.set(`${this.routeKey}|${entry.opts.group}`, id);
 	}
 
+	/** The card remembered as `from` is gone: restore focus to `to` instead. */
+	forwardFocus(from: string, to: string) {
+		for (const memory of [this.routeMemory, this.groupMemory]) for (const [key, id] of memory) if (id === from) memory.set(key, to);
+		if (this.pendingRestore?.id === from) this.pendingRestore.id = to;
+	}
+
 	private findById(id: string, list = this.candidates()): HTMLElement | null {
 		for (const e of list) if (e.opts.id === id) return e.el;
 		const m = /^(.*)#(\d+)$/.exec(id);
