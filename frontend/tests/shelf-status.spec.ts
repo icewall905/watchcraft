@@ -45,7 +45,11 @@ test('Today shows article and video shelf freshness with links and detail', asyn
 	await page.setViewportSize({ width: 1440, height: 900 });
 	const box = await panel.boundingBox();
 	const heading = await page.getByRole('heading', { level: 1 }).boundingBox();
-	expect(box!.x).toBeGreaterThan(heading!.x + 400); // sits beside the masthead on wide screens
+	// Wide screens: a narrow, centred panel that closes the page.
+	expect(box!.y).toBeGreaterThan(heading!.y + heading!.height);
+	expect(box!.width).toBeLessThan(500);
+	const middle = await page.locator('.edition-end').evaluate((e) => { const r = e.getBoundingClientRect(); return r.left + r.width / 2; });
+	expect(Math.abs(box!.x + box!.width / 2 - middle)).toBeLessThan(2);
 	await page.screenshot({ path: '/tmp/wc-shelf-1440.png' });
 });
 
@@ -55,7 +59,7 @@ test('shelf request failure stays local and offers a retry', async ({ page }) =>
 	await expect(page.getByRole('heading', { name: 'Your shelf' })).toBeVisible();
 	await page.getByRole('button', { name: 'Your shelf' }).click();
 	await expect(page.getByText('The shelf overview is unavailable right now.')).toBeVisible();
-	await expect(page.getByText('Your first edition is taking shape')).toBeVisible();
+	await expect(page.getByText('A little of what you follow, gathered in one place.')).toBeVisible(); // the rest of the page still works
 	await expect(page.getByRole('button', { name: 'Try again' })).toHaveCount(1);
 });
 

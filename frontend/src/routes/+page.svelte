@@ -16,6 +16,7 @@
 	import VideoCard from '$lib/components/VideoCard.svelte';
 	import OfflineButton from '$lib/components/OfflineButton.svelte';
 	import TodayCard from '$lib/hub/TodayCard.svelte';
+	import ScoutReportPreview from '$lib/hub/ScoutReportPreview.svelte';
 	import ScoutsShelf from '$lib/hub/ScoutsShelf.svelte';
 	import LookingPlaceholder from '$lib/components/LookingPlaceholder.svelte';
 	import AgentGlyph from '$lib/components/AgentGlyph.svelte';
@@ -193,7 +194,7 @@
 		<div class="page screen-tools"><a class="btn" href="/settings?tab=categories&new=1" use:focusable={{ group: 'screen-tools', id: 'new-playlist' }}>＋ New playlist</a></div>
 	{/if}
 
-	{#if session.profile?.prefs?.scouts_home_position !== 'bottom'}<TodayCard /><ScoutsShelf />{/if}
+	{#if session.profile?.prefs?.scouts_home_position !== 'bottom'}<TodayCard /><ScoutReportPreview /><ScoutsShelf />{/if}
 
 	{#if failed}
 		<p class="page muted">Could not load your rows. Check that the server is running, then press OK to retry.</p>
@@ -283,7 +284,7 @@
 			</Row>
 		{/if}
 	{/each}
-	{#if session.profile?.prefs?.scouts_home_position === 'bottom'}<TodayCard /><ScoutsShelf />{/if}
+	{#if session.profile?.prefs?.scouts_home_position === 'bottom'}<TodayCard /><ScoutReportPreview /><ScoutsShelf />{/if}
 	<div class="end"></div>
 {/if}
 

@@ -7,6 +7,9 @@ const data = process.env.BT_E2E_DATA;
 const backend = process.env.BT_E2E_BACKEND;
 test.skip(!data || !backend, 'needs scripts/e2e.sh');
 
+// Specs share a backend: a preview left on would show up on everyone else's home page.
+test.afterEach(async ({ request }) => { await request.put('/api/hub/scout-report/config', { data: { frequency: 'manual', show_home: false } }); });
+
 test('Scout Report produces source-linked history and an opt-in home preview', async ({ page, request }) => {
 	const curator = await (await request.post('/api/hub/curators', { data: { name: 'Report researcher', source_ids: [], interval_hours: 0 } })).json();
 	const watcher = await (await request.post('/api/hub/curators', { data: { name: 'Report watcher', source_ids: [], interval_hours: 0 } })).json();

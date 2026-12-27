@@ -53,7 +53,7 @@ test('board learned page shows, flags and fixes what the curator learned', async
  await page.getByRole('button', {name: 'Send'}).click();
  await expect(page.getByText('+ less of: No nursery items')).toBeVisible();
  await page.getByRole('button', {name: 'Apply'}).click();
- await expect(page.getByText('Applied')).toBeVisible();
+ await expect(page.getByText('Applied', {exact: true})).toBeVisible();
  await expect(page.locator('.st-text', {hasText: 'No nursery items'})).toBeVisible();
 
  for (const width of [1280, 390]) {

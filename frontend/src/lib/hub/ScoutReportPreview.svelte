@@ -25,12 +25,12 @@
 		<div>
 			<p class="eyebrow">YOUR RESEARCH TEAM</p><h2>Scout Report</h2>
 				{#if preview?.issue}
-				<p>{preview!.issue!.sections.findings.length} new findings · {preview!.issue!.sections.runs.count} curator runs · {ago(preview!.issue!.created_at)}</p>
+				<p>{preview!.issue!.sections.findings.length} new finding{preview!.issue!.sections.findings.length === 1 ? '' : 's'} · {preview!.issue!.sections.runs.count} curator run{preview!.issue!.sections.runs.count === 1 ? '' : 's'} · {ago(preview!.issue!.created_at)}</p>
 				{#if preview!.issue!.sections.runs.failed}
-					<p class="attention">{preview!.issue!.sections.runs.failed} run{preview!.issue!.sections.runs.failed === 1 ? '' : 's'} need attention</p>
+					<p class="attention">{preview!.issue!.sections.runs.failed} run{preview!.issue!.sections.runs.failed === 1 ? ' needs' : 's need'} attention</p>
 				{/if}
 				{#if preview!.issue!.sections.alerts.length}
-					<p class="attention">{preview!.issue!.sections.alerts.length} alert{preview!.issue!.sections.alerts.length === 1 ? '' : 's'} need a look</p>
+					<p class="attention">{preview!.issue!.sections.alerts.length} alert{preview!.issue!.sections.alerts.length === 1 ? ' needs' : 's need'} a look</p>
 				{/if}
 				{#if headline}
 					<p class="story"><b>{headline.title}</b>{headline.text ? ` — ${headline.text.slice(0, 180)}` : ''}</p>

@@ -118,7 +118,7 @@ test('Commons always shows its best posts and the mosaic gathers the best of eve
 	await expect(commons.getByRole('link', { name: /Proxmox migration notes/ })).toHaveAttribute('href', '/common-room?post=502');
 	await expect(commons.getByText('Why Proxmox migration notes matters.')).toBeVisible();
 	const best = page.getByRole('region', { name: 'The best of everything' });
-	await expect(best.getByRole('link', { name: /^The Commons: / })).toBeVisible();
+	await expect(best.getByRole('link', { name: /^The Commons: / }).first()).toBeVisible();
 	await expect(best.getByRole('link', { name: /^The Wire: / }).first()).toBeVisible();
 	await expect(page.getByRole('navigation', { name: 'Jump to a page' }).getByRole('link', { name: /The Commons/ })).toHaveAttribute('href', '#page-commons');
 	for (const width of [390, 1440]) {
