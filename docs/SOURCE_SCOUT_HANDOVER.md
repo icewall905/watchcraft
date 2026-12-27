@@ -60,7 +60,8 @@
 - Checked by `tests/remote-select.spec.ts` and in the projector's Qt WebEngine version on the workstation.
 - Prod files matched `bf26846` by sha256 before the rsync. Image `watchcraft:release-60b2a9d` built and import-checked;
   pin moved (`.bak` kept); four app services recreated healthy; local and public `/api/health` 200, no tracebacks.
-- Backup `20261227-remotemenus-60b2a9d` (code only, `rollback.sh` → `release-bf26846`).
+- Backup `20261227-remotemenus-60b2a9d` (code only, `rollback.sh` → `release-bf26846`). Pruned `20261225-aipickers-aeb6212`
+  and `20261225-sidebarkeys-bfa1699`; three deploy backups left.
 
 ## Deployment record — Rows follow the remote's focus on the projector (`bf26846`, 2026-12-26)
 
