@@ -49,6 +49,19 @@
 - Undo: every pick this hid has `hidden_at = 1795681016.0`; `commonroom-picks-before-refresh-20261126.json` holds
   score/fun/kind/wildcard/hidden for all 2107 picks.
 
+## Deployment record — Drop-down menus by remote (`60b2a9d`, 2026-12-27)
+
+- Deployed `bf26846..60b2a9d` (frontend only; no schema change; `android/` untouched → no app release).
+- OK on a native `<select>` opens the app's option list (`SelectOverlay` + `nav/selectMenu.svelte.ts`, sharing
+  `form/OptionsDialog.svelte` with the Settings pickers) and writes the choice back with `input`/`change`. Only with
+  remote keys on; mouse, touch and a normal keyboard keep the browser's menu.
+- The menus on Find, News, Alerts, Library, item pages and the item filters, plus Find's two text boxes, are now
+  reachable by remote. Boards, the Common Room thread editor and the share dialog still have no remote navigation.
+- Checked by `tests/remote-select.spec.ts` and in the projector's Qt WebEngine version on the workstation.
+- Prod files matched `bf26846` by sha256 before the rsync. Image `watchcraft:release-60b2a9d` built and import-checked;
+  pin moved (`.bak` kept); four app services recreated healthy; local and public `/api/health` 200, no tracebacks.
+- Backup `20261227-remotemenus-60b2a9d` (code only, `rollback.sh` → `release-bf26846`).
+
 ## Deployment record — Rows follow the remote's focus on the projector (`bf26846`, 2026-12-26)
 
 - Deployed `7b76d4a..bf26846` (frontend `nav/engine.ts` + a browser test; no schema change; `android/` untouched → no
