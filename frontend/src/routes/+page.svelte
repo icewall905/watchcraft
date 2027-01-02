@@ -251,6 +251,7 @@
 								score={it.score}
 								summary={it.summary}
 								color={row.color}
+								pickOf={row.category_id}
 								actionsGroup="row-acts-{v.id}"
 							>
 								{#snippet actions()}

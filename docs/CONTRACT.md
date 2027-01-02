@@ -48,6 +48,12 @@ Deploy: `root@10.0.10.73:/root/compose/bt`, port **6645**, public URL `https://b
   aborts the stream. The action survives feed refreshes under a parked pointer (agent 'accept' events
   reload home/category rows constantly) and re-arms re-created cards. Shared by `use:preview`
   (`$lib/preview.ts`); touch-only devices are skipped.
+- **Pick results** (`bt/agent/outcomes.py`): one outcome per video and profile from ratings and watch history. A rating
+  beats the player; "finished" means at least 80 % played, so "Seen it" alone is not finished; an "Approved rejection"
+  is not a like. The planner and judge get liked/finished videos as examples, the planner also gets plays per search
+  and channel. Cards on screen for a second go to `POST /api/history/shown {items:[{video_id, category_id}]}` (max 100,
+  one visit per 30 min, table `videoimpression`; `$lib/shown.ts`). `GET /api/stats/picks?days=N` (7-365, default 90)
+  feeds the panel on the Statistics page; imported and hand-added videos are left out.
 - **Statistics page** (`/stats`, top-bar tab "Stats"): `GET /api/stats/page?days=N` (N ≤ 120, default 30) returns
   `overview` (videos known, candidate pipeline counts incl. `waiting_judge`/`in_queue`/`rejected_ai` vs
   `rejected_family`/`dismissed`, downloads by status + storage, feedback by rating, lessons, watched totals + seconds,

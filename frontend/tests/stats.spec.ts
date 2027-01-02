@@ -79,7 +79,7 @@ test('stats page shows queue, category and daily numbers', async ({ page, reques
 	await expect(page.getByText('Waiting to be judged')).toBeVisible();
 
 	// per-category row: one watched, one still queued
-	const row = page.locator('tr', { hasText: 'Stats test' });
+	const row = page.locator('.twrap tr', { hasText: 'Stats test' });
 	await expect(row).toBeVisible();
 	await expect(row.locator('td').nth(3)).toHaveText('1');
 	await expect(row.getByText('Still queued')).toHaveCount(0); // titles never leak into the counts table
@@ -170,7 +170,7 @@ for (const width of [1920, 1280, 1024, 768, 390]) {
         await page.evaluate((id: string) => localStorage.setItem('bt.profile', id), String(profiles[0].id));
         await page.reload();
         await expect(page.getByText('Ready in queues')).toBeVisible();
-        const other = page.locator('tr', { hasText: 'Another profile category' });
+        const other = page.locator('.twrap tr', { hasText: 'Another profile category' });
         await expect(other).toContainText('Another stats profile');
         await expect(other.locator('td').nth(1)).toContainText('1/20');
         const geometry = await page.evaluate(() => ({

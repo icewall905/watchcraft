@@ -299,6 +299,8 @@ export const api = {
 		post<{ ok: boolean; restarted: boolean }>(`/history/${encodeURIComponent(videoId)}/restart`, { updated_at }, { toast: false }),
 	saveHistory: (h: { video_id: string; position_s: number; duration_s?: number; category_id?: number | null; finished?: boolean }, keepalive = false) =>
 		post<{ ok: boolean; finished: boolean }>('/history', h, { toast: false, keepalive }),
+	markShown: (items: { video_id: string; category_id: number }[], profileId: string, keepalive = false) =>
+		post<{ ok: boolean; recorded: number }>('/history/shown', { items }, { profileId, toast: false, keepalive }),
 	clearHistory: () => del<{ ok: boolean }>('/history'),
 	markSeen: async (video_id: string) => {
         const profileId = currentProfileId();
@@ -325,6 +327,7 @@ export const api = {
 		post<ImportFeedResult>('/ytimport/feed', body, { toast: false }),
 	stats: () => get<{ videos: number; candidates_24h: number; lessons: number }>('/stats', { toast: false }),
 	subtitleStats: () => get<import('./types').SubtitleStats>('/stats/subtitles', { toast: false }),
+	pickStats: (days = 90) => get<import('./types').PickStats>(`/stats/picks${q({ days })}`, { toast: false }),
 	statsPage: (days = 30) => get<StatsPageData>(`/stats/page${q({ days })}`, { toast: false }),
 	memoryStatus: (contentType: 'video' | 'article' = 'video') => get<MemoryStatus>(`/agent/memory${q({ content_type: contentType === 'article' ? 'article' : undefined })}`, { toast: false }),
 	runMemory: () => post<{ queued: boolean }>('/agent/memory/run', {}),

@@ -10,6 +10,7 @@
 	import StatsExplorer from '$lib/components/StatsExplorer.svelte';
 	import StatsDonut from '$lib/components/StatsDonut.svelte';
 	import StatsActivityChart from '$lib/components/StatsActivityChart.svelte';
+	import PickStats from '$lib/components/PickStats.svelte';
 	import SubtitleStats from '$lib/components/SubtitleStats.svelte';
 	import ContextOverview from '$lib/components/ContextOverview.svelte';
 
@@ -114,6 +115,7 @@
 		</div>
 	</header>
 
+	<PickStats />
 	<SubtitleStats />
 
 	{#if !ov}

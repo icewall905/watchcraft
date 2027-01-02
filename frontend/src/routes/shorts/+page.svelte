@@ -6,6 +6,7 @@
 <script lang="ts">
 	import { onMount, onDestroy, tick } from 'svelte';
 	import { api, profileHeaders } from '$lib/api';
+	import { recordShown } from '$lib/shown';
 	import { parseReelCaptions, type ReelCue } from '$lib/reelCaptions';
 	import { session } from '$lib/stores/session.svelte';
 	import { deviceMode } from '$lib/stores/deviceMode.svelte';
@@ -252,6 +253,7 @@
   let requested = false;
   function start(parsed: ReelCue[]) {
    cues = parsed; captionState = 'ready'; activeId = item.video.id;
+   recordShown(item.video.id, item.category_id);
    el.muted = muted; el.src = api.fileUrl(item.video.id); el.load();
    updateCaption(0);
    el.play().catch(() => {

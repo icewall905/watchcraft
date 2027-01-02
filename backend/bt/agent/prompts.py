@@ -73,6 +73,11 @@ How to judge:
   Read the brief at its own breadth: a broad brief ("fun cooking tricks", "cool science") is satisfied by
   any video that delivers what it names, so do not require a narrower format, a single trick or a teaching
   style the family never asked for.
+- WHAT THEY ENJOYED lists videos from this playlist that the family really loved, liked or finished. It is
+  better evidence of their taste than past AI verdicts: look for the qualities those videos share (subject,
+  tone, pace, depth, format, length) and let a candidate that has them score higher. "finished" is weaker
+  than "liked" or "loved". The list is short and shows what they happened to try, so being different is not
+  a fault, and a resemblance never excuses a red flag, a broken rule or a poor fit with the brief.
 - CHANNEL TRUST (-1..1) reflects the family's past ratings of this channel: lean on it, but the video's own
   content decides.
 - VARIETY: the CURRENT QUEUE lists what is already waiting in this category. When the brief covers several
@@ -173,6 +178,11 @@ def queue_block(queue: list[str]) -> str:
     return "\n".join(out)
 
 
+def enjoyed_block(enjoyed: list[str]) -> str:
+    return "\n".join(["WHAT THEY ENJOYED (really loved, liked or finished by the family, best evidence first):",
+                      *(f"- {t}" for t in enjoyed)])
+
+
 def rejections_block(rejections: list[str]) -> str:
     if not rejections:
         return "RECENT REJECTIONS in this category: (none yet)"
@@ -183,7 +193,8 @@ def rejections_block(rejections: list[str]) -> str:
 
 def judge_messages(cat, video, lessons: list, trust: Optional[float], transcript_chars: int,
                    max_comments: int = 40, queue: Optional[list[str]] = None,
-                   rejections: Optional[list[str]] = None, core: str = "") -> list[dict]:
+                   rejections: Optional[list[str]] = None, core: str = "",
+                   enjoyed: Optional[list[str]] = None) -> list[dict]:
     # YouTube-sourced text (title, description, chapters, transcript, comments, queue titles) is
     # untrusted: escape it and keep it inside <data> under the GUARD instruction, the same rule
     # hub.ai applies to every fetched page (B-125).
@@ -213,6 +224,7 @@ def judge_messages(cat, video, lessons: list, trust: Optional[float], transcript
     user = "\n\n".join([
         category_block(cat) + f"\nAccept threshold: {cat.threshold}",
         rejections_block(rejections or []),
+        *(["<data>\n" + _esc(enjoyed_block(enjoyed)) + "\n</data>"] if enjoyed else []),
         "<data>\n" + _esc(queue_block(queue or [])) + "\n</data>",
         "<data>\n" + _esc(video_block) + "\n</data>",
     ])
@@ -260,7 +272,15 @@ You are the PLANNER. Propose YouTube searches that will surface excellent NEW vi
   retail product reviews or compilations with concrete projects, mechanisms and original creator terms.
   Seed searches are starting points, not requirements; do not copy vague fragments such as "Amazing".
   AI rejections are fallible evidence, not family rules or blanket topic/channel bans.
-- Respect applicable lessons and explicit avoid-lists; learn from liked and rejected examples.
+- WHAT THEY ENJOYED is what the family really loved, liked or finished; Recently ACCEPTED is only what the AI
+  picked. Work out what the enjoyed videos share and aim most queries at more of that within THIS brief,
+  without searching for the same videos again. Entries marked "on another playlist" show tone and format
+  only, never a subject to import. Keep at least one or two queries for parts of the brief with no evidence
+  yet: most picks were never opened, which does not mean they were disliked.
+- WHAT PICKS LED TO shows what came of the picks from each search and channel. Prefer channels whose videos
+  were finished or liked (use the exact id shown in channels), and searches close to the ones that worked.
+  Move away from searches whose picks were disliked, abandoned or shown and ignored. Small counts are weak evidence.
+- Respect applicable lessons and explicit avoid-lists.
 - channels: 0-4 YouTube channel @handles you are confident exist and consistently fit the category
   (e.g. "@MarkRober"), or exact channel IDs already observed in the supplied context.
   A display name is not proof of an @handle. Leave empty if unsure — never invent handles.
@@ -305,7 +325,9 @@ def planner_messages(cat, lessons: list, accepted: list[str], rejected: list[str
                      tried: list[str], queue: Optional[list[str]] = None, core: str = "",
                      search_yield: Optional[list[str]] = None, subscriptions: Optional[list[dict]] = None,
                      unavailable_channels: Optional[list[dict]] = None,
-                     known_channels: Optional[list[dict]] = None) -> list[dict]:
+                     known_channels: Optional[list[dict]] = None, enjoyed: Optional[list[str]] = None,
+                     source_results: Optional[list[str]] = None) -> list[dict]:
+    from ..hub.ai import GUARD, _esc
     from ..models import now
     # Keep stable category/seeds/lessons context ahead of changing queue/history.
     parts = [category_block(cat), f"Today is {now():%Y-%m-%d}."]
@@ -314,29 +336,38 @@ def planner_messages(cat, lessons: list, accepted: list[str], rejected: list[str
         parts.append("Seed queries from the family: " + "; ".join(seeds))
     if cat.seed_channels:
         parts.append("Seed channels from the family: " + ", ".join(cat.seed_channels))
-    parts.append(queue_block(queue or []))
+    # Titles and channel names come from YouTube: untrusted, escaped, inside <data> (B-125). Rejections and
+    # dislikes carry the family's own words too, so those are escaped but stay outside.
+    def untrusted(text):
+        return "<data>\n" + _esc(text) + "\n</data>"
+    parts.append(untrusted(queue_block(queue or [])))
+    if enjoyed:
+        parts.append(untrusted(enjoyed_block(enjoyed)))
+    if source_results:
+        parts.append(untrusted("WHAT PICKS LED TO (per search and channel in this playlist):\n"
+                               + "\n".join(f"- {t}" for t in source_results)))
     if accepted:
-        parts.append("Recently ACCEPTED (good examples):\n" + "\n".join(f"- {t}" for t in accepted))
+        parts.append("Recently ACCEPTED (the AI's own picks, not yet proven):\n" + untrusted("\n".join(f"- {t}" for t in accepted)))
     if rejected:
         parts.append("Recently REJECTED (avoid this kind — reason in brackets, \"family:\" = the family's own words):\n"
-                     + "\n".join(f"- {t}" for t in rejected))
+                     + _esc("\n".join(f"- {t}" for t in rejected)))
     if disliked:
-        parts.append("The family DISLIKED:\n" + "\n".join(f"- {t}" for t in disliked))
+        parts.append("The family DISLIKED:\n" + _esc("\n".join(f"- {t}" for t in disliked)))
     if search_yield:
-        parts.append("RECENT DISCOVERY OUTCOMES (AI judgments, not family rules):\n" + "\n".join(search_yield))
+        parts.append("RECENT DISCOVERY OUTCOMES (AI judgments, not family rules):\n" + untrusted("\n".join(search_yield)))
     if subscriptions:
         parts.append("SUBSCRIBED CHANNEL SUGGESTIONS (optional; select only relevant IDs for THIS playlist):\n"
-                     + json.dumps(subscriptions, ensure_ascii=False))
+                     + untrusted(json.dumps(subscriptions, ensure_ascii=False)))
     if unavailable_channels:
         parts.append("TEMPORARILY UNAVAILABLE CHANNEL REFERENCES (technical failures; not creator/topic bans):\n"
                      + json.dumps(unavailable_channels, ensure_ascii=False))
     if known_channels:
         parts.append("PREVIOUSLY OBSERVED CHANNEL REFERENCES (possible alternatives, not inferred aliases):\n"
-                     + json.dumps(known_channels, ensure_ascii=False))
+                     + untrusted(json.dumps(known_channels, ensure_ascii=False)))
     if tried:
         parts.append("Queries already tried (do not repeat): " + "; ".join(tried))
     from .memory import apply
-    return apply([{"role": "system", "content": PLANNER_SYSTEM}, {"role": "user", "content": "\n\n".join(parts)}], core, lessons_block(lessons))
+    return apply([{"role": "system", "content": PLANNER_SYSTEM + "\n\n" + GUARD}, {"role": "user", "content": "\n\n".join(parts)}], core, lessons_block(lessons))
 
 
 # ---------------------------------------------------------------- screen

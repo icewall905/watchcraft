@@ -5,6 +5,7 @@
 	import { preview } from '$lib/preview';
 	import { fmtDuration, fmtCount, timeAgo } from '$lib/util';
 	import { warmVideo } from '$lib/prefetch';
+	import { shown } from '$lib/shown';
 	import type { Video } from '$lib/types';
 	import { dialogs } from '$lib/stores/dialogs.svelte';
 
@@ -27,8 +28,10 @@
 		save?: boolean;
 		/** Nav group for the action strip; pass the one the `actions` buttons use so Left/Right moves between them. */
 		actionsGroup?: string;
+		/** The AI playlist this card is a pick from: notes that the pick was on screen. */
+		pickOf?: number | null;
 	}
-	let { video, href, score = null, summary = '', progress = 0, color, group, id, autofocus, size = 'row', onSelect, actions, badge, save = true, actionsGroup }: Props = $props();
+	let { video, href, score = null, summary = '', progress = 0, color, group, id, autofocus, size = 'row', onSelect, actions, badge, save = true, actionsGroup, pickOf = null }: Props = $props();
 	const actsGroup = $derived(actionsGroup ?? `card-acts-${group ?? ''}-${(video as { id: string }).id}`);
 	const v = $derived(video as Partial<Video> & { id: string });
 	const link = $derived(href ?? `/watch/${v.id}`);
@@ -52,7 +55,7 @@
 	}
 </script>
 
-<div class="card {size}" style:--cat={color ?? 'var(--ai)'}>
+<div class="card {size}" style:--cat={color ?? 'var(--ai)'} use:shown={{ videoId: v.id, categoryId: pickOf }}>
 	<!-- Stretched link: the whole card is one click target; hover/focus effects key off it.
 	     Hovering or keyboard focus arms the silent thumbnail preview. -->
 	<a

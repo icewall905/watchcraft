@@ -10,7 +10,7 @@ from sqlmodel import select
 
 from ..db import get_kv, save_setting, session
 from ..models import Candidate, Category, Channel, ProfileChannel, now
-from . import channel_sources, data, prompts
+from . import channel_sources, data, outcomes, prompts
 from .runtime import Interrupt, Runtime, iso, parse_ts
 
 REPLAN_MIN_S = 1800  # never re-plan a category more often than this
@@ -141,12 +141,15 @@ def make_plan(rt: Runtime, cat: Category, plan: dict) -> bool:
         from .memory import select_memory
         core, lessons = select_memory(s, cat.profile_id, data.lessons_for(s, cat))
         unavailable = channel_sources.context(plan)
+        known = outcomes.results(s, cat.profile_id)
         msgs = prompts.planner_messages(
             cat, lessons, data.recent_titles(s, cat.id, "accepted"),
             data.rejections_for(s, cat.id, cat.profile_id), data.recent_dislikes(s, cat.profile_id),
             plan.get("tried", [])[-TRIED_KEEP:], data.queue_context(s, cat.id, cat.profile_id), core=core,
             search_yield=data.discovery_yield(s, cat.id), subscriptions=data.subscription_context(s, cat.profile_id),
-            unavailable_channels=unavailable, known_channels=data.channel_alternatives(s, unavailable))
+            unavailable_channels=unavailable, known_channels=data.channel_alternatives(s, unavailable),
+            enjoyed=outcomes.enjoyed(s, cat, n=12, elsewhere=5, known=known),
+            source_results=outcomes.source_results(s, cat, known=known))
     rt.state("planning", f"Planning searches for {cat.name}", cat)
     rt.event("plan", f"🧭 Planning new searches for {cat.name}", "info", cat)
     try:

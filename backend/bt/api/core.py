@@ -6,9 +6,9 @@ from datetime import date, datetime, timedelta
 from typing import Literal, Optional
 
 from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlmodel import Session, col, delete, func, select
-from sqlalchemy import update
+from sqlalchemy import case, update
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.orm import load_only
 
@@ -21,7 +21,7 @@ from ..db import emit, get_session, get_settings, save_setting, session, yt_requ
 from ..downloader.service import abs_path, drop_unwanted, drop_unwanted_many
 from ..playlist import order_playlist
 from ..models import (Account, AgentEvent, Candidate, Category, Channel, Download, Feedback, Lesson, LessonEvidenceState, LessonRevision, PlaybackTarget, Profile, ProfileChannel, ReencodeJob, ReencodeResult, Video,
-                      GeneratedSubtitles, WatchHistory, YtRequest, now)
+                      GeneratedSubtitles, VideoImpression, WatchHistory, YtRequest, now)
 
 router = APIRouter()
 
@@ -298,7 +298,7 @@ def purge_profile(s: Session, p: Profile) -> None:
     cats = [c.id for c in s.exec(select(Category).where(Category.profile_id == pid)).all()]
     if cats:
         s.exec(delete(Candidate).where(col(Candidate.category_id).in_(cats)))
-    for m in (Category, ProfileChannel, Feedback, Lesson, LessonEvidenceState, LessonRevision, WatchHistory):
+    for m in (Category, ProfileChannel, Feedback, Lesson, LessonEvidenceState, LessonRevision, WatchHistory, VideoImpression):
         s.exec(delete(m).where(m.profile_id == pid))
     from ..curation import Discovery
     from ..hub.api import delete_profile_data
@@ -476,6 +476,7 @@ def delete_category(cid: int, background_tasks: BackgroundTasks, pid: int = Depe
     videos = list(dict.fromkeys(s.exec(select(Candidate.video_id)
                                        .where(Candidate.category_id == cid)).all()))
     s.exec(delete(Candidate).where(Candidate.category_id == cid))
+    s.exec(delete(VideoImpression).where(VideoImpression.category_id == cid))
     s.delete(c)
     s.commit()
     # The list is gone, so its offline copies are no longer wanted; anything another list still holds is kept.
@@ -1156,7 +1157,7 @@ def save_history(body: HistoryIn, pid: int = Depends(profile_id), s: Session = D
     line = _finish_line(effective_duration)
     stmt = sqlite_insert(WatchHistory).values(profile_id=pid, video_id=body.video_id,
         position_s=body.position_s, duration_s=duration, category_id=body.category_id,
-        finished=finished, updated_at=now())
+        finished=finished, started_at=now() if body.position_s > 0 else None, updated_at=now())
     # Progress requests can arrive after "Seen it". Never let them undo a
     # completed history entry; only an explicit replay can reopen one.
     stmt = stmt.on_conflict_do_update(index_elements=["profile_id", "video_id"], set_={
@@ -1165,6 +1166,9 @@ def save_history(body: HistoryIn, pid: int = Depends(profile_id), s: Session = D
         "category_id": body.category_id or WatchHistory.category_id,
         "finished": WatchHistory.finished | finished |
                     ((effective_duration > 0) & (line <= body.position_s)),
+        # Rows from before this column existed started no later than their last update.
+        "started_at": func.coalesce(WatchHistory.started_at, case(
+            (WatchHistory.position_s > 0, WatchHistory.updated_at), else_=stmt.excluded.started_at)),
         "updated_at": now(),
     })
     s.execute(stmt)
@@ -1196,8 +1200,27 @@ def get_history(video_id: str, pid: int = Depends(profile_id), s: Session = Depe
 @router.delete("/history")
 def clear_history(pid: int = Depends(profile_id), s: Session = Depends(get_session)):
     s.exec(delete(WatchHistory).where(WatchHistory.profile_id == pid))
+    s.exec(delete(VideoImpression).where(VideoImpression.profile_id == pid))
     s.commit()
     return {"ok": True}
+
+
+class ShownItem(BaseModel):
+    video_id: str = Field(max_length=32)
+    category_id: int
+
+
+class ShownIn(BaseModel):
+    items: list[ShownItem] = Field(max_length=100)
+
+
+@router.post("/history/shown")
+def mark_shown(body: ShownIn, pid: int = Depends(profile_id), s: Session = Depends(get_session)):
+    """Playlist cards that were on screen. Changes nothing in the feeds; the pick report needs it."""
+    from ..agent.outcomes import record_shown
+    n = record_shown(s, pid, [(i.category_id, i.video_id) for i in body.items])
+    s.commit()
+    return {"ok": True, "recorded": n}
 
 
 class SeenIn(BaseModel):
@@ -1506,6 +1529,13 @@ def subtitle_statistics(response: Response, pid: int = Depends(profile_id), s: S
     from ..subtitle_stats import snapshot
     response.headers["Cache-Control"] = "private, no-store"
     return snapshot(s, pid)
+
+
+@router.get("/stats/picks", dependencies=[Depends(require_account_admin)])
+def pick_statistics(request: Request, days: int = Query(90, ge=7, le=365), s: Session = Depends(get_session)):
+    """What became of the curator's picks. Same scope as the rest of the Statistics page."""
+    from ..agent.outcomes import report
+    return report(s, own_profile_ids(request), days)
 
 
 @router.get("/stats/page", dependencies=[Depends(require_account_admin)])

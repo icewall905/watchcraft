@@ -249,7 +249,18 @@ class WatchHistory(SQLModel, table=True):
     position_s: float = 0
     duration_s: float = 0
     finished: bool = False
+    started_at: Optional[datetime] = None  # first play; updated_at moves with every later one
     updated_at: datetime = Field(default_factory=now, index=True)
+
+
+class VideoImpression(SQLModel, table=True):
+    """A playlist card that was really on screen, so "not played" can be told from "never shown"."""
+    category_id: int = Field(primary_key=True)
+    video_id: str = Field(primary_key=True)
+    profile_id: int = Field(index=True)
+    first_shown: datetime = Field(default_factory=now)
+    last_shown: datetime = Field(default_factory=now)
+    times: int = 1  # separate visits
 
 
 class AgentEvent(SQLModel, table=True):

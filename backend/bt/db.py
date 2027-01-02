@@ -172,6 +172,8 @@ def init_db() -> None:
         _migrate_shared_learning_columns(connection)
         if 'kind' not in {c['name'] for c in inspect(connection).get_columns('category')}:
             connection.exec_driver_sql("ALTER TABLE category ADD COLUMN kind VARCHAR NOT NULL DEFAULT 'playlist'")
+        if 'started_at' not in {c['name'] for c in inspect(connection).get_columns('watchhistory')}:
+            connection.exec_driver_sql("ALTER TABLE watchhistory ADD COLUMN started_at DATETIME NULL")
         if 'rate' not in {c['name'] for c in inspect(connection).get_columns('musiclyrics')}:
             connection.exec_driver_sql("ALTER TABLE musiclyrics ADD COLUMN rate FLOAT NOT NULL DEFAULT 1.0")
         have_mix = {c['name'] for c in inspect(connection).get_columns('musicmix')}

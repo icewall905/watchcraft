@@ -233,6 +233,7 @@
 							color={cat?.color}
 							actionsGroup="cand-acts-{c.id}"
 							save={!manual}
+							pickOf={!manual && c.status === 'accepted' ? id : null}
 						>
 							{#snippet actions()}
 								{#if manual}

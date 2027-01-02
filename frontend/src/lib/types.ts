@@ -628,6 +628,13 @@ export interface StatsExploreData {
 
 export interface ShortsFeed extends Category { ready_count: number; pending_count: number; error_count: number; caption_ready_count?: number; caption_pending_count?: number; caption_error_count?: number }
 
+export type PickCounts = Record<'picks' | 'shown' | 'played' | 'finished' | 'liked' | 'disliked' | 'abandoned' | 'mature' | 'played_14d', number>;
+export interface PickStats {
+ days: number; shown_since: string | null; totals: PickCounts;
+ playlists: (PickCounts & {id: number; name: string; emoji: string; kind: string; profile_id: number; profile_name: string})[];
+ sources: (PickCounts & {name: string})[]; scores: (PickCounts & {name: string})[];
+ weeks: {start: string; picks: number; played: number; liked: number}[];
+}
 export interface SubtitleStats {
  scope: 'household' | 'profile'; eligible: number;
  coverage: Record<'ready' | 'pending' | 'running' | 'failed' | 'missing' | 'retry_waiting', number>;

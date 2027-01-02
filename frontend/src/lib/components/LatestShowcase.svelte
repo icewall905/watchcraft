@@ -5,6 +5,7 @@
 	import { focusable } from '$lib/nav';
 	import { preview } from '$lib/preview';
 	import { warmVideo } from '$lib/prefetch';
+	import { shown } from '$lib/shown';
 	import { deviceMode } from '$lib/stores/deviceMode.svelte';
 	import { fmtDuration, parseTs, timeAgo } from '$lib/util';
 	import type { LatestItem } from '$lib/types';
@@ -84,6 +85,7 @@
 				aria-label="{it.video.title || 'Untitled video'}, {it.category}"
 				bind:this={tiles[it.video.id]}
 				onpointerenter={(e) => { if (e.pointerType === 'mouse') { activeId = it.video.id; warmVideo(it.video.id, { offline: !!it.video.offline }); } }}
+				use:shown={{ videoId: it.video.id, categoryId: it.category_id }}
 				use:preview={{ id: it.video.id, offline: !!it.video.offline, listenOn: tiles[it.video.id], host: artEl }}
 				use:focusable={{ group: 'latest', id: `latest-${it.video.id}`, autofocus: i === 0, scroll: 'none', onFocus: () => onFocus(it) }}
 			>
